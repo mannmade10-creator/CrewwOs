@@ -244,10 +244,11 @@ export const PROVIDERS: Provider[] = [
   {
     id: "higgsfield",
     name: "Higgsfield AI",
-    desc: "AI video generation platform. Used to create ads, product videos, and AI influencer content.",
-    usedBy: ["cmo", "ads"],
+    desc: "AI image and video generation (Higgsfield API). Create an API key at console.higgsfield.ai; it bills the API account's prepaid USD balance, not your Higgsfield app credits.",
+    usedBy: ["ads", "cmo", "biz_marketing", "trades_marketing", "ecom_marketing", "resto_marketing"],
     fields: [
-      { key: "api_key", label: "API Key", placeholder: "xxxx", secret: true },
+      { key: "api_key_id", label: "API Key ID", placeholder: "from console.higgsfield.ai", secret: true },
+      { key: "api_key_secret", label: "API Key Secret", placeholder: "shown once when you create the key", secret: true },
     ],
   },
 
