@@ -206,8 +206,14 @@ export default function ChatWindow({ agent, workspaceSlug, workspaceName, onClos
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workspaceSlug, batchId: urlData.batchId, zipName: file.name, note }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Nia couldn't process the zip");
+      // A platform timeout returns plain text, not JSON, so read it safely.
+      const raw = await res.text();
+      let data: any = {};
+      try { data = JSON.parse(raw); } catch { /* not JSON */ }
+      if (!res.ok) {
+        if (res.status === 504) throw new Error("Nia ran out of time routing this zip. Try a smaller zip, or split it in two.");
+        throw new Error(data.error ?? `Nia couldn't process the zip (${res.status})`);
+      }
 
       if (data.skipped?.length) setBubbles(b => [...b, { kind: "system", text: `Skipped: ${data.skipped.join("; ")}` }]);
       const newBubbles = parseStoredMessages((data.newMessages ?? []).slice(1)); // first entry is the intake message itself
