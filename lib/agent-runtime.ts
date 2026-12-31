@@ -109,7 +109,10 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const response = await anthropic.messages.create({
       model: MODEL,
-      max_tokens: 1200,
+      // 1200 was too small: a long tool call (a full brief for a teammate, or an
+      // orchestration plan with file links) got cut off mid-way, so its input
+      // arrived without the message and teammates received "undefined".
+      max_tokens: 8000,
       system,
       messages,
       tools: tools.length ? tools : undefined,
@@ -138,6 +141,9 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
         } else {
           try {
             const targetSlug = block.input.agent_slug;
+            if (typeof block.input.message !== "string" || !block.input.message.trim()) {
+              throw new Error("Your message was empty (it was probably cut off). Send it again, shorter, with agent_slug and message.");
+            }
             const targetAgent = getAgent(targetSlug);
             if (!targetAgent) throw new Error(`No teammate found with slug "${targetSlug}".`);
             const nested = await runAgentTurn({
