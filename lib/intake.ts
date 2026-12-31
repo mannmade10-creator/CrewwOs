@@ -144,6 +144,6 @@ ${docs || "(no text documents)"}
 
 YOUR JOB:
 1. Work out which department and agent each file belongs to. Images or videos ready to post go to the social/marketing lead for that business (cmo, or biz_marketing / music_social / ecom_marketing when the workspace is that vertical). Higgsfield image or video prompts and ad creative go to Rex (ads), who runs Higgsfield. Captions, copy and blog work go to content. Email material goes to email. Numbers, invoices and budgets go to cfo. Legal documents go to legal. Code or technical files go to cto.
-2. Call orchestrate_task ONCE with one step per agent. Each step's instruction must list that agent's exact file names and links, say what to do with them (post, schedule, generate, review), and copy any dates, captions or rules from the documents that apply to them.
+2. Call orchestrate_task ONCE with one step per agent (don't use message_teammate for this; if orchestrate_task fails, stop and tell the CEO the error). Each step's instruction must list that agent's exact file names and links, say what to do with them (post, schedule, generate, review), and copy any dates, captions or rules from the documents that apply to them.
 3. Then reply to the CEO with a short table: file group, agent, what they're doing. Flag any file you couldn't place.`;
 }
