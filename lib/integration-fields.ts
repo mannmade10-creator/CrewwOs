@@ -9,6 +9,7 @@ export interface FieldDef {
   label: string;
   placeholder?: string;
   secret?: boolean;
+  optional?: boolean; // may be left blank when connecting
 }
 
 export interface Provider {
@@ -247,8 +248,8 @@ export const PROVIDERS: Provider[] = [
     desc: "AI image and video generation (Higgsfield API). Create an API key at console.higgsfield.ai; it bills the API account's prepaid USD balance, not your Higgsfield app credits.",
     usedBy: ["ads", "cmo", "biz_marketing", "trades_marketing", "ecom_marketing", "resto_marketing"],
     fields: [
-      { key: "api_key_id", label: "API Key ID", placeholder: "from console.higgsfield.ai", secret: true },
-      { key: "api_key_secret", label: "API Key Secret", placeholder: "shown once when you create the key", secret: true },
+      { key: "api_key", label: "API Key", placeholder: "from console.higgsfield.ai (shown once)", secret: true },
+      { key: "api_key_secret", label: "API Key Secret (older keys only, leave blank otherwise)", placeholder: "only if your key came as an ID + secret", secret: true, optional: true },
     ],
   },
 

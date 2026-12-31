@@ -4,10 +4,9 @@
 // "MCP passthrough shims", which only echoed requests back and never reached
 // Higgsfield.
 //
-// Auth: an API key ID + secret from console.higgsfield.ai, saved per
-// workspace on the Integrations page (provider "higgsfield"), or set
-// HIGGSFIELD_API_KEY_ID / HIGGSFIELD_API_KEY_SECRET as a platform-wide
-// fallback. Note: the API bills a prepaid USD balance on the Higgsfield API
+// Auth: an API key from console.higgsfield.ai, saved per workspace on the
+// Integrations page (provider "higgsfield"), or HIGGSFIELD_API_KEY as a
+// platform-wide fallback. Older ID + secret keys also work. Note: the API bills a prepaid USD balance on the Higgsfield API
 // account, separate from Higgsfield app subscription credits.
 //
 // Every generation is async: submit -> request_id -> poll status -> output
@@ -31,25 +30,25 @@ export const DEFAULT_IMAGE_ENDPOINT = process.env.HIGGSFIELD_IMAGE_ENDPOINT || "
 const ENDPOINT_RE = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*){1,4}$/i;
 
 async function authHeader(workspaceId: string): Promise<string> {
-  let id = "";
+  // New console keys are one value ("Authorization: Key <api-key>"); older
+  // keys come as an ID + secret ("Key <id>:<secret>"). Both are accepted.
+  let key = "";
   let secret = "";
   try {
     const c = await getIntegrationCredentials(workspaceId, "higgsfield");
-    id = c.api_key_id ?? "";
-    secret = c.api_key_secret ?? "";
-    // Older connections stored one "api_key" field; accept "id:secret" there.
-    if ((!id || !secret) && typeof c.api_key === "string" && c.api_key.includes(":")) {
-      [id, secret] = c.api_key.split(":", 2);
-    }
+    key = (c.api_key ?? c.api_key_id ?? "").trim();
+    secret = (c.api_key_secret ?? "").trim();
   } catch {
     // fall through to the platform-wide env keys
   }
-  id ||= process.env.HIGGSFIELD_API_KEY_ID ?? "";
-  secret ||= process.env.HIGGSFIELD_API_KEY_SECRET ?? "";
-  if (!id || !secret) {
-    throw new Error("Higgsfield isn't set up: add an API key ID and secret from console.higgsfield.ai on the Integrations page (Higgsfield AI).");
+  if (!key) {
+    key = (process.env.HIGGSFIELD_API_KEY ?? process.env.HIGGSFIELD_API_KEY_ID ?? "").trim();
+    secret = (process.env.HIGGSFIELD_API_KEY_SECRET ?? "").trim();
   }
-  return `Key ${id.trim()}:${secret.trim()}`;
+  if (!key) {
+    throw new Error("Higgsfield isn't set up: paste an API key from console.higgsfield.ai on the Integrations page (Higgsfield AI).");
+  }
+  return `Key ${secret && !key.includes(":") ? `${key}:${secret}` : key}`;
 }
 
 async function hf(workspaceId: string, method: "GET" | "POST", path: string, body?: unknown) {
@@ -63,7 +62,7 @@ async function hf(workspaceId: string, method: "GET" | "POST", path: string, bod
   try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text.slice(0, 500) }; }
   if (!res.ok) {
     const detail = data?.detail ?? data?.error ?? data?.message ?? data?.raw ?? res.statusText;
-    if (res.status === 401) throw new Error("Higgsfield rejected the API key (401). Check the key ID and secret on the Integrations page.");
+    if (res.status === 401) throw new Error("Higgsfield rejected the API key (401). Check the key on the Integrations page.");
     if (res.status === 402) throw new Error("The Higgsfield API balance is empty (402). Add funds at console.higgsfield.ai.");
     throw new Error(`Higgsfield ${res.status} on ${path}: ${typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 400)}`);
   }
