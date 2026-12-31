@@ -13,9 +13,9 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { logAuditEvent } from "@/lib/audit";
 import { buildNiaIntakeMessage, processIntakeZip } from "@/lib/intake";
 
-// Unpacking plus Nia's routing usually takes well under a minute. 60 s is
-// allowed on every Vercel plan; on Pro you can raise this to 300.
-export const maxDuration = 60;
+// Unpacking plus Nia's routing (she runs every agent's step) can take a few
+// minutes. With Fluid compute (on by default), 300 s is the maximum on Hobby.
+export const maxDuration = 300;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
