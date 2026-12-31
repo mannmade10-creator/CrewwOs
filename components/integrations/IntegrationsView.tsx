@@ -89,7 +89,7 @@ export default function IntegrationsView({ workspaceSlug, plan }: { workspaceSlu
   };
 
   const submitConnect = async (provider: Provider) => {
-    const missing = provider.fields.filter(f => !formValues[f.key]?.trim());
+    const missing = provider.fields.filter(f => !f.optional && !formValues[f.key]?.trim());
     if (missing.length) {
       setError(`Fill in: ${missing.map(f => f.label).join(", ")}`);
       return;

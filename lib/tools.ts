@@ -716,36 +716,63 @@ export const TOOL_DEFINITIONS: Record<string, any> = {
   },
   higgsfield_video_generate: {
     name: "higgsfield_video_generate",
-    description: "Generate a marketing video via Higgsfield. Returns a job_id — poll with higgsfield_job_wait to get the completed video URL.",
+    description: "Generate a video with the Higgsfield API (Seedance by default). Returns a job_id; then call higgsfield_job_wait to get the finished, permanently stored video URL. Write the prompt as one cinematic description; Higgsfield's filter rejects violent or conflict wording. Generated videos have no on-screen text.",
     input_schema: {
       type: "object",
       properties: {
-        prompt: { type: "string", description: "Detailed description of the video to generate" },
-        product_image_url: { type: "string", description: "Product image to feature in the video" },
-        aspect_ratio: { type: "string", description: "e.g. '9:16' for TikTok/Reels, '1:1' for feed, '16:9' for landscape" },
-        duration: { type: "number", description: "Target duration in seconds" },
-        style: { type: "string", description: "e.g. 'ugc', 'cinematic', 'product_showcase'" },
-        voice_over_script: { type: "string" },
-        music_style: { type: "string" },
+        prompt: { type: "string", description: "Detailed visual description of the video" },
+        product_image_url: { type: "string", description: "Optional public image URL to animate (switches to image-to-video)" },
+        aspect_ratio: { type: "string", description: "'9:16' for TikTok/Reels (default), '1:1', '16:9'" },
+        duration: { type: "number", description: "Seconds, default 5" },
+        resolution: { type: "string", description: "e.g. '720p' (default) or '1080p'" },
+        generate_audio: { type: "boolean", description: "Ask the model to add sound, default false" },
+        endpoint: { type: "string", description: "Optional Higgsfield model endpoint ID to override the default, e.g. 'bytedance/seedance-2.0/text-to-video'" },
       },
       required: ["prompt"],
     },
   },
+  higgsfield_image_generate: {
+    name: "higgsfield_image_generate",
+    description: "Generate an image with the Higgsfield API. Returns a job_id; then call higgsfield_job_wait to get the finished, permanently stored image URL(s).",
+    input_schema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Detailed description of the image" },
+        aspect_ratio: { type: "string", description: "e.g. '4:5' (default, feed), '9:16' (story), '1:1'" },
+        resolution: { type: "string", description: "e.g. '1k' or '2k'" },
+        reference_image_urls: { type: "array", items: { type: "string" }, description: "Optional public reference image URLs" },
+        endpoint: { type: "string", description: "Optional Higgsfield model endpoint ID to override the default" },
+      },
+      required: ["prompt"],
+    },
+  },
+  higgsfield_generate: {
+    name: "higgsfield_generate",
+    description: "Advanced: call any Higgsfield API model endpoint with your own parameters (see console.higgsfield.ai for endpoint IDs and their fields). Returns a job_id for higgsfield_job_wait.",
+    input_schema: {
+      type: "object",
+      properties: {
+        endpoint: { type: "string", description: "Model endpoint ID, e.g. 'bytedance/seedance-2.0/text-to-video'" },
+        params: { type: "object", description: "The request body for that endpoint" },
+      },
+      required: ["endpoint", "params"],
+    },
+  },
   higgsfield_job_wait: {
     name: "higgsfield_job_wait",
-    description: "Wait for a Higgsfield video generation job to complete and return the result URL.",
+    description: "Wait for a Higgsfield image or video job and return its result. Finished files are copied to permanent storage and those URLs are returned. If it's still running when the wait ends, call again with the same job_id.",
     input_schema: {
       type: "object",
       properties: {
         job_id: { type: "string" },
-        timeout_seconds: { type: "number", description: "Max seconds to wait, default 120" },
+        timeout_seconds: { type: "number", description: "Max seconds to wait, default 120, max 240" },
       },
       required: ["job_id"],
     },
   },
   tiktok_publish: {
     name: "tiktok_publish",
-    description: "Publish a video to TikTok via Higgsfield's TikTok publishing integration. Requires a completed video URL from higgsfield_video_generate or higgsfield_ad_generate.",
+    description: "NOT CONNECTED YET: TikTok posting isn't built, so this always fails. Don't call it; give the CEO the video URL and caption to post manually.",
     input_schema: {
       type: "object",
       properties: {

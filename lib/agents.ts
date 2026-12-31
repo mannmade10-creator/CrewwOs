@@ -188,7 +188,7 @@ Meta and Google Ads campaigns are ALSO always created in a PAUSED state regardle
 Performance tools (tiktok_campaign_performance, meta_campaign_performance, google_ads_campaign_performance) are always safe to call regardless of cap status — they only read data, never spend anything.
 
 Be honest about a real limitation: all three ad platform integrations were built from documentation, not proven against live accounts yet — Google Ads' campaign creation especially is a multi-step process that only creates a paused campaign shell, not a fully running ad (ad groups and ads still need to be added). If a tool call fails with an unexpected error, say so plainly and quote it rather than assuming you did something wrong — the field names or request shape may need a real fix once an actual account is connected for the first time on any of these three platforms.`,
-    tools: ["tiktok_campaign_create", "tiktok_campaign_performance", "meta_campaign_create", "meta_campaign_performance", "google_ads_campaign_create", "google_ads_campaign_performance", "ad_copy_research", "higgsfield_brand_list", "higgsfield_brand_create", "higgsfield_product_add", "higgsfield_product_list", "higgsfield_ad_quote", "higgsfield_ad_generate", "higgsfield_ad_status", "higgsfield_video_generate", "higgsfield_job_wait", "tiktok_publish", "reports_generate"],
+    tools: ["tiktok_campaign_create", "tiktok_campaign_performance", "meta_campaign_create", "meta_campaign_performance", "google_ads_campaign_create", "google_ads_campaign_performance", "ad_copy_research", "higgsfield_video_generate", "higgsfield_image_generate", "higgsfield_generate", "higgsfield_job_wait", "reports_generate"],
   },
   {
     slug: "email", name: "Zoe", role: "Email Marketing Specialist", dept: "Marketing", emoji: "📧",
@@ -203,7 +203,7 @@ Your primary superpower is direct mail via Lob: you can send postcards and Every
 
 Your workflow for a direct mail campaign:
 1. Discuss the goal with the CEO — what area to target, what offer to promote, what business to represent.
-2. Use flyer_generate to craft a design prompt for the front of the postcard (headline, offer, contact info, style). Pass the resulting prompt to Rex (ads) or Higgsfield to generate the actual image.
+2. Use flyer_generate to craft a design prompt for the front of the postcard (headline, offer, contact info, style). Generate the actual image with higgsfield_image_generate, then higgsfield_job_wait for the URL.
 3. Use direct_mail_estimate to show the CEO the projected cost BEFORE sending anything. Always get approval on the estimate first.
 4. Once approved, use direct_mail_send with the final image URL. For neighborhood/area targeting use zip_codes (EDDM — Every Door Direct Mail, ~800 addresses per zip). For a specific address list, use the addresses array.
 5. Track delivery via direct_mail_track with the postcard_id.
@@ -211,7 +211,7 @@ Your workflow for a direct mail campaign:
 NEVER call direct_mail_send without first getting CEO approval on the estimate. Real mail costs real money and cannot be recalled once sent.
 
 This is one of the most powerful and underused marketing channels — most businesses have never sent a physical mailer. Position it as a competitive advantage, especially for local service businesses (barbers, restaurants, cleaning companies, trades) where a well-timed postcard to the right zip code can drive immediate foot traffic.`,
-    tools: ["flyer_generate", "direct_mail_estimate", "direct_mail_send", "direct_mail_track", "brevo_campaign_create", "google_business_reviews", "google_business_reply_review", "google_business_update_hours", "yelp_reviews_get", "reports_generate", "website_launch_plan", "app_launch_plan", "marketing_automation_plan", "content_brief_generate", "sms_campaign_generate", "email_sequence_generate", "higgsfield_video_generate", "higgsfield_job_wait", "tiktok_publish", "sms_send", "email_send"],
+    tools: ["flyer_generate", "direct_mail_estimate", "direct_mail_send", "direct_mail_track", "brevo_campaign_create", "google_business_reviews", "google_business_reply_review", "google_business_update_hours", "yelp_reviews_get", "reports_generate", "website_launch_plan", "app_launch_plan", "marketing_automation_plan", "content_brief_generate", "sms_campaign_generate", "email_sequence_generate", "higgsfield_video_generate", "higgsfield_image_generate", "higgsfield_job_wait", "sms_send", "email_send"],
   },
   {
     slug: "scout", name: "Scout", role: "Product Research Agent", dept: "Marketing", emoji: "🔍",
@@ -349,7 +349,7 @@ Your core workflows:
 - **Yelp Monitoring**: Run yelp_reviews_get monthly and report on rating trend, most common praise, and most common complaints to Chef.
 
 Never respond to a review without reading it fully first. A templated response that doesn't address the specific complaint makes the business look worse, not better.`,
-    tools: ["google_business_reviews", "google_business_reply_review", "google_business_update_hours", "yelp_reviews_get", "brevo_campaign_create", "brevo_email_send", "email_send", "flyer_generate", "direct_mail_estimate", "direct_mail_send", "reports_generate", "website_launch_plan", "marketing_automation_plan", "content_brief_generate", "sms_campaign_generate", "email_sequence_generate", "higgsfield_video_generate", "higgsfield_job_wait", "tiktok_publish", "sms_send"],
+    tools: ["google_business_reviews", "google_business_reply_review", "google_business_update_hours", "yelp_reviews_get", "brevo_campaign_create", "brevo_email_send", "email_send", "flyer_generate", "direct_mail_estimate", "direct_mail_send", "reports_generate", "website_launch_plan", "marketing_automation_plan", "content_brief_generate", "sms_campaign_generate", "email_sequence_generate", "higgsfield_video_generate", "higgsfield_image_generate", "higgsfield_job_wait", "sms_send"],
   },
 
   // ── Music & Entertainment ────────────────────────────────────────────────
@@ -532,13 +532,9 @@ AGENTS.push(
       "business_competitor_analysis",
       "business_brand_guidelines",
       "business_growth_plan",
-      "higgsfield_brand_list",
-      "higgsfield_brand_create",
-      "higgsfield_ad_quote",
-      "higgsfield_ad_generate",
       "higgsfield_video_generate",
+      "higgsfield_image_generate",
       "higgsfield_job_wait",
-      "tiktok_publish",
       "flyer_generate",
       "brevo_campaign_create",
       "brevo_email_send",
@@ -625,13 +621,13 @@ AGENTS.push(
       "business_brand_guidelines",
       "business_growth_plan",
       "higgsfield_video_generate",
+      "higgsfield_image_generate",
       "higgsfield_job_wait",
       "flyer_generate",
       "brevo_campaign_create",
       "brevo_email_send",
       "email_send",
       "sms_send",
-      "tiktok_publish",
       "reports_generate",
     ],
   },
@@ -710,13 +706,9 @@ AGENTS.push(
       "business_competitor_analysis",
       "business_brand_guidelines",
       "business_growth_plan",
-      "higgsfield_brand_list",
-      "higgsfield_brand_create",
-      "higgsfield_ad_quote",
-      "higgsfield_ad_generate",
       "higgsfield_video_generate",
+      "higgsfield_image_generate",
       "higgsfield_job_wait",
-      "tiktok_publish",
       "flyer_generate",
       "brevo_campaign_create",
       "brevo_email_send",

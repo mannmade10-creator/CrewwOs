@@ -1464,44 +1464,65 @@ export async function execAdCopyResearch(
   };
 }
 
-export async function execHiggsfieldBrandCreate(_workspaceId: string, input: any) {
-  return { _route: "mcp__Higgsfield__ads_studio_create_brand", _input: input };
+// The Higgsfield API (docs.higgsfield.ai) has no Ads Studio brand/product/run
+// endpoints, so these tools say so plainly instead of pretending to work.
+const ADS_STUDIO_UNAVAILABLE =
+  "Higgsfield Ads Studio isn't available through the Higgsfield API. Use higgsfield_video_generate or higgsfield_image_generate with a detailed prompt (and product image URL) instead.";
+
+export async function execHiggsfieldBrandCreate(_workspaceId: string, _input: any) { throw new Error(ADS_STUDIO_UNAVAILABLE); }
+export async function execHiggsfieldBrandList(_workspaceId: string, _input: any) { throw new Error(ADS_STUDIO_UNAVAILABLE); }
+export async function execHiggsfieldProductAdd(_workspaceId: string, _input: any) { throw new Error(ADS_STUDIO_UNAVAILABLE); }
+export async function execHiggsfieldProductList(_workspaceId: string, _input: any) { throw new Error(ADS_STUDIO_UNAVAILABLE); }
+export async function execHiggsfieldAdQuote(_workspaceId: string, _input: any) { throw new Error(ADS_STUDIO_UNAVAILABLE); }
+export async function execHiggsfieldAdStudioGenerate(_workspaceId: string, _input: any) { throw new Error(ADS_STUDIO_UNAVAILABLE); }
+export async function execHiggsfieldAdStatus(_workspaceId: string, _input: any) { throw new Error(ADS_STUDIO_UNAVAILABLE); }
+
+export async function execHiggsfieldVideoGenerate(
+  workspaceId: string,
+  input: { prompt: string; product_image_url?: string; aspect_ratio?: string; duration?: number; resolution?: string; generate_audio?: boolean; endpoint?: string },
+) {
+  const { submitGeneration, DEFAULT_VIDEO_ENDPOINT } = await import("./higgsfield");
+  const imageToVideo = process.env.HIGGSFIELD_IMAGE_TO_VIDEO_ENDPOINT || "bytedance/seedance-2.0/image-to-video";
+  const endpoint = input.endpoint || (input.product_image_url ? imageToVideo : DEFAULT_VIDEO_ENDPOINT);
+  const params: Record<string, unknown> = {
+    prompt: input.prompt,
+    aspect_ratio: input.aspect_ratio ?? "9:16",
+    duration: input.duration ?? 5,
+    resolution: input.resolution ?? "720p",
+    generate_audio: input.generate_audio ?? false,
+  };
+  if (input.product_image_url) params.image_url = input.product_image_url;
+  const r = await submitGeneration(workspaceId, endpoint, params);
+  return { job_id: r.request_id, status: r.status, endpoint: r.endpoint, next_step: "Call higgsfield_job_wait with this job_id to get the finished video URL." };
 }
 
-export async function execHiggsfieldBrandList(_workspaceId: string, input: any) {
-  return { _route: "mcp__Higgsfield__ads_studio_list_brands", _input: input };
+export async function execHiggsfieldImageGenerate(
+  workspaceId: string,
+  input: { prompt: string; aspect_ratio?: string; resolution?: string; reference_image_urls?: string[]; endpoint?: string },
+) {
+  const { submitGeneration, DEFAULT_IMAGE_ENDPOINT } = await import("./higgsfield");
+  const params: Record<string, unknown> = { prompt: input.prompt, aspect_ratio: input.aspect_ratio ?? "4:5" };
+  if (input.resolution) params.resolution = input.resolution;
+  if (input.reference_image_urls?.length) params.image_urls = input.reference_image_urls;
+  const r = await submitGeneration(workspaceId, input.endpoint || DEFAULT_IMAGE_ENDPOINT, params);
+  return { job_id: r.request_id, status: r.status, endpoint: r.endpoint, next_step: "Call higgsfield_job_wait with this job_id to get the finished image URL(s)." };
 }
 
-export async function execHiggsfieldProductAdd(_workspaceId: string, input: any) {
-  return { _route: "mcp__Higgsfield__ads_studio_add_product", _input: input };
+export async function execHiggsfieldGenerate(workspaceId: string, input: { endpoint: string; params: Record<string, unknown> }) {
+  const { submitGeneration } = await import("./higgsfield");
+  const r = await submitGeneration(workspaceId, input.endpoint, input.params ?? {});
+  return { job_id: r.request_id, status: r.status, endpoint: r.endpoint, next_step: "Call higgsfield_job_wait with this job_id." };
 }
 
-export async function execHiggsfieldProductList(_workspaceId: string, input: any) {
-  return { _route: "mcp__Higgsfield__ads_studio_list_products", _input: input };
+export async function execHiggsfieldJobWait(workspaceId: string, input: { job_id: string; timeout_seconds?: number }) {
+  const { waitForGeneration } = await import("./higgsfield");
+  return waitForGeneration(workspaceId, input.job_id, input.timeout_seconds ?? 120);
 }
 
-export async function execHiggsfieldAdQuote(_workspaceId: string, input: any) {
-  return { _route: "mcp__Higgsfield__ads_studio_quote", _input: input };
-}
-
-export async function execHiggsfieldAdStudioGenerate(_workspaceId: string, input: any) {
-  return { _route: "mcp__Higgsfield__ads_studio_generate", _input: input };
-}
-
-export async function execHiggsfieldAdStatus(_workspaceId: string, input: any) {
-  return { _route: "mcp__Higgsfield__ads_studio_get_run", _input: input };
-}
-
-export async function execHiggsfieldVideoGenerate(_workspaceId: string, input: any) {
-  return { _route: "mcp__Higgsfield__generate_video", _input: input };
-}
-
-export async function execHiggsfieldJobWait(_workspaceId: string, input: any) {
-  return { _route: "mcp__Higgsfield__jobs_wait", _input: input };
-}
-
-export async function execTikTokPublish(_workspaceId: string, input: any) {
-  return { _route: "mcp__Higgsfield__tiktok_prepare_publish", _input: input };
+// TikTok organic posting isn't built yet (it needs TikTok's Content Posting
+// API and an approved developer app). Say so instead of faking a "queued".
+export async function execTikTokPublish(_workspaceId: string, _input: any) {
+  throw new Error("TikTok posting isn't connected in CrewwOS yet, so nothing was posted or scheduled. Give the CEO the finished video URL and caption to post from the TikTok app.");
 }
 
 // ── App Builder ───────────────────────────────────────────────────────────────
@@ -1693,7 +1714,7 @@ export async function execFlyerGenerate(
   return {
     prompt,
     recommended_size: format === "postcard_front" ? "6x9 inches at 300 DPI" : "8.5x11 inches at 300 DPI",
-    next_step: "Pass this prompt to higgsfield_video_generate or another image generation tool, then use the resulting image URL as front_url in direct_mail_send.",
+    next_step: "Pass this prompt to higgsfield_image_generate, then use the resulting image URL as front_url in direct_mail_send.",
   };
 }
 
@@ -2296,6 +2317,8 @@ export const EXECUTORS: Record<string, (workspaceId: string, input: any) => Prom
   higgsfield_ad_status: execHiggsfieldAdStatus,
   higgsfield_video_generate: execHiggsfieldVideoGenerate,
   higgsfield_job_wait: execHiggsfieldJobWait,
+  higgsfield_image_generate: execHiggsfieldImageGenerate,
+  higgsfield_generate: execHiggsfieldGenerate,
   tiktok_publish: execTikTokPublish,
   // App Builder (6)
   app_scaffold: execAppScaffold,
