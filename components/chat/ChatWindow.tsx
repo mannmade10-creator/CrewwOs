@@ -15,6 +15,7 @@ const DEPT_COLORS: Record<string, string> = {
 
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 const MAX_IMAGES_PER_MESSAGE = 5;
+const MAX_ZIP_BYTES = 100 * 1024 * 1024; // must match lib/intake.ts
 
 type Bubble =
   | { kind: "text"; role: "user" | "assistant"; text: string; redirectSlug?: string; images?: string[] } // images: data URLs, for display only
@@ -110,6 +111,8 @@ export default function ChatWindow({ agent, workspaceSlug, workspaceName, onClos
   const [imageError, setImageError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
+  const isNia = agent.slug === "nia";
   const pendingHandoffNote = useRef(handoffNote); // sent with the first real message only, then cleared
   const { getToken } = useAuth(); // used to force a fresh session token right before sending a message
 
@@ -163,6 +166,61 @@ export default function ChatWindow({ agent, workspaceSlug, workspaceName, onClos
 
     const added = files.map(file => ({ file, previewUrl: URL.createObjectURL(file), mediaType: file.type }));
     setPendingImages(prev => [...prev, ...added]);
+  };
+
+
+  // Nia only: send a whole .zip. The file goes straight to Supabase Storage
+  // with a signed URL (no Vercel body limit), then /api/nia/intake unpacks it
+  // and Nia routes each file to the right agent.
+  const sendZip = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || loading || locked) return;
+    setImageError(null);
+    if (!file.name.toLowerCase().endsWith(".zip")) { setImageError("Pick a .zip file."); return; }
+    if (file.size > MAX_ZIP_BYTES) { setImageError("That zip is over 100 MB. Split it into smaller zips."); return; }
+
+    const note = input.trim();
+    setInput("");
+    setBubbles(b => [...b, { kind: "text", role: "user", text: `📦 ${file.name} (${(file.size / 1048576).toFixed(1)} MB)${note ? `\n${note}` : ""}` }]);
+    setLoading(true);
+
+    try {
+      await getToken({ skipCache: true });
+      const urlRes = await fetch("/api/nia/intake/upload-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspaceSlug, fileName: file.name, size: file.size }),
+      });
+      const urlData = await urlRes.json();
+      if (!urlRes.ok) throw new Error(urlData.error ?? "Couldn't start the upload");
+
+      setBubbles(b => [...b, { kind: "system", text: "Uploading zip…" }]);
+      const put = await fetch(urlData.signedUrl, { method: "PUT", headers: { "Content-Type": "application/zip", "x-upsert": "true" }, body: file });
+      if (!put.ok) throw new Error(`Upload failed (${put.status})`);
+
+      setBubbles(b => [...b, { kind: "system", text: "Nia is unpacking and routing your files…" }]);
+      await getToken({ skipCache: true });
+      const res = await fetch("/api/nia/intake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspaceSlug, batchId: urlData.batchId, zipName: file.name, note }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Nia couldn't process the zip");
+
+      if (data.skipped?.length) setBubbles(b => [...b, { kind: "system", text: `Skipped: ${data.skipped.join("; ")}` }]);
+      const newBubbles = parseStoredMessages((data.newMessages ?? []).slice(1)); // first entry is the intake message itself
+      for (const nb of newBubbles) {
+        setBubbles(prev => [...prev, nb]);
+        if (nb.kind === "tool") onLog(agent.name, `ran ${nb.toolName}`);
+      }
+      onLog(agent.name, `routed ${data.files} file(s) from ${file.name}`);
+      setIsFresh(false);
+    } catch (err: any) {
+      setBubbles(b => [...b, { kind: "text", role: "assistant", text: `Error: ${err?.message ?? "something went wrong with the zip"}` }]);
+    }
+    setLoading(false);
   };
 
   const removePendingImage = (index: number) => {
@@ -377,6 +435,22 @@ export default function ChatWindow({ agent, workspaceSlug, workspaceName, onClos
             >
               📷
             </button>
+            {isNia && (
+              <>
+                <input ref={zipInputRef} type="file" accept=".zip,application/zip" onChange={sendZip} style={{ display: "none" }} />
+                <button
+                  onClick={() => zipInputRef.current?.click()}
+                  disabled={loading}
+                  title="Send Nia a .zip, she'll route each file to the right agent (type a note first if you want)"
+                  style={{
+                    background: "transparent", border: `1px solid ${color}44`, borderRadius: 8, padding: "0 10px",
+                    color, cursor: "pointer", fontSize: 16, opacity: loading ? 0.5 : 1,
+                  }}
+                >
+                  📦
+                </button>
+              </>
+            )}
             <input
               id={`chat-input-${agent.slug}`}
               value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === "Enter" && send()}
