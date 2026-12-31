@@ -14,18 +14,11 @@ import { setIntegrationCredentials, setAllowedTables, listIntegrations } from "@
 import { integrationLimitForPlan } from "@/lib/plans";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { logAuditEvent } from "@/lib/audit";
+import { PROVIDERS } from "@/lib/integration-fields";
 
-const KNOWN_PROVIDERS = [
-  "supabase", "vercel", "resend", "twilio", "apollo",
-  "replyio", "ghl", "retell", "github", "stripe",
-  "serpapi", "cjdropshipping", "shopify", "tiktok", "meta", "google_ads",
-  // Outbound marketing + scheduling
-  "brevo", "vapi", "google_calendar",
-  // Direct mail
-  "lob",
-  // LinkedIn outreach (BoxFlow OS)
-  "linkedin",
-];
+// Every provider on the Integrations page can be connected. This used to be
+// a separate hand-kept list, which left out Higgsfield ("Unknown provider").
+const KNOWN_PROVIDERS = PROVIDERS.map(p => p.id);
 
 export async function POST(req: NextRequest) {
   const { userId } = await auth();
