@@ -57,6 +57,18 @@ export interface RunAgentTurnParams {
   depth?: number;
 }
 
+const PROMO_VIDEO_GUIDE = `
+
+PROMO VIDEOS: when asked for a promo, ad video, commercial or any video to post, use promo_video_create. It makes a finished 15–30 second MP4 with the words, brand, call to action and sound already on it, so the user never has to edit anything. Use higgsfield_video_generate only when someone explicitly wants a single raw clip with no text.
+- Pick 3 scenes for 15s, 4 for 20s, 5 for 25s, 6 for 30s. Default to 20s if no length is given.
+- Build a story: hook (the problem or a bold claim) → what the product does → proof or benefit → the offer. The end card with the button is added automatically after the last scene.
+- visual_prompt describes only what the camera sees. Never ask the video model for words, logos, real celebrities, pro team logos or uniforms.
+- Headlines: 3–8 words, with the punch phrase in *asterisks*. Use real facts you know about the business; never invent statistics, prices or guarantees.
+- Add a disclaimer for sports predictions or gambling-adjacent products ("Predictions only. Not a sportsbook. 18+ (21+ where required). Gambling problem? Call 1-800-GAMBLER."), finance, health or contests.
+- A real person's photo (image_url) only with their confirmed consent; a business owner telling you it's their own photo is consent.
+- After creating it, tell the user it's being made, roughly how long (5–10 minutes), and that they can ask you for the status; share video_url once promo_video_status shows it's completed. Don't wait in a loop.
+`;
+
 export interface RunAgentTurnResult {
   reply: string;
   newMessages: any[];
@@ -85,7 +97,12 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<RunAgent
     system += `\n\nThis particular turn is an autonomous, scheduled run — not a live message from the CEO. They won't see your reply until they next check in, so don't address them as if they're present or waiting on you. Just do the work, use your standing authorities as instructed, and write your reply as a clear summary of what you did and why, for them to read later.`;
   }
 
-  const tools = [...toolsForAgent(agent.tools), TOOL_DEFINITIONS.team_activity, TOOL_DEFINITIONS.message_teammate];
+  // Every agent that can make video also gets the finished-promo tools.
+  const makesVideo = agent.tools.includes("higgsfield_video_generate");
+  const toolNames = makesVideo ? [...agent.tools, "promo_video_create", "promo_video_status"] : agent.tools;
+  if (makesVideo) system += PROMO_VIDEO_GUIDE;
+
+  const tools = [...toolsForAgent(toolNames), TOOL_DEFINITIONS.team_activity, TOOL_DEFINITIONS.message_teammate];
 
   // If the CEO attached images, the user turn's content becomes a list of
   // blocks (each image, then the text) instead of a plain string — that's

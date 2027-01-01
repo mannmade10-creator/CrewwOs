@@ -1,0 +1,227 @@
+// lib/promo-render.ts
+//
+// Turns a few short AI clips into one finished promo video: scenes joined
+// with crossfades, brand name, headline and subline on each scene, an end
+// card (call to action, website, disclaimer), audio carried over from the
+// clips, exported as H.264 MP4 so it plays in any browser and uploads to
+// TikTok/Reels/Shorts as-is.
+//
+// Text is drawn with libass (an .ass subtitle script), which the bundled
+// ffmpeg-static build supports; it gives wrapping, fades, motion and boxes.
+// No network access here: callers pass local clip paths.
+
+import { spawn } from "node:child_process";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+
+export type PromoScene = {
+  headline: string;      // short, punchy; wrap a phrase in *asterisks* to color it with the accent
+  subline?: string;      // optional supporting line
+};
+
+export type PromoRenderSpec = {
+  brand_name: string;
+  accent_color?: string; // #RRGGBB
+  scenes: PromoScene[];
+  cta_headline?: string; // end card headline, e.g. "Upload your slip. *See every pick's odds.*"
+  cta_button: string;    // e.g. "FIRST SLIP FREE"
+  website?: string;      // e.g. "predyctit.com"
+  disclaimer?: string;   // small print shown throughout
+  aspect?: "9:16" | "1:1" | "16:9";
+};
+
+export const FADE = 0.5;       // crossfade between scenes (s)
+export const END_CARD = 3.5;   // end card length (s)
+export const MIN_SCENE = 2.5;
+
+// Scene length that lands the whole video on the target duration.
+export function planTiming(sceneCount: number, targetSeconds: number, clipSeconds: number) {
+  const content = targetSeconds - END_CARD + FADE;
+  let L = (content + FADE * (sceneCount - 1)) / sceneCount;
+  L = Math.max(MIN_SCENE, Math.min(clipSeconds - 0.05, L));
+  const total = sceneCount * L - FADE * (sceneCount - 1) + END_CARD - FADE;
+  return { sceneSeconds: +L.toFixed(3), totalSeconds: +total.toFixed(2) };
+}
+
+// Scenes needed for a target length (15s -> 3, 20s -> 4, 25s -> 5, 30s -> 6).
+export function scenesForDuration(targetSeconds: number, clipSeconds: number) {
+  const content = targetSeconds - END_CARD + FADE;
+  for (let m = 1; m <= 10; m++) if ((content + FADE * (m - 1)) / m <= clipSeconds - 0.05) return m;
+  return 10;
+}
+
+const DIMS = { "9:16": [1080, 1920], "1:1": [1080, 1080], "16:9": [1920, 1080] } as const;
+
+function assColor(hex: string, alpha = 0) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  const h = m ? m[1] : "F5A623";
+  const [r, g, b] = [h.slice(0, 2), h.slice(2, 4), h.slice(4, 6)];
+  return `&H${alpha.toString(16).padStart(2, "0").toUpperCase()}${b}${g}${r}`.toUpperCase();
+}
+
+// Escape user text for ASS and turn *phrase* into accent-colored text.
+function assText(s: string, accent: string, base = "&HFFFFFF&", breakBeforeAccent = false) {
+  let clean = s.replace(/[\r\n]+/g, " ").replace(/\\/g, "∖").replace(/[{}]/g, "").trim();
+  // "Know your odds *before you lock in.*" -> two lines, the colored phrase on its own line
+  if (breakBeforeAccent) clean = clean.replace(/(\S)\s+\*/, "$1\\N*");
+  return clean.replace(/\*([^*]+)\*/g, (_, p) => `{\\c${accent}&}${p}{\\c${base}}`).replace(/\*/g, "");
+}
+
+function ts(t: number) {
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  return `${h}:${String(m).padStart(2, "0")}:${s.toFixed(2).padStart(5, "0")}`;
+}
+
+export function buildAss(spec: PromoRenderSpec, sceneSeconds: number, total: number) {
+  const [W, H] = DIMS[spec.aspect ?? "9:16"];
+  const tall = H > W;
+  const accent = assColor(spec.accent_color ?? "#F5A623").replace(/^&H00/, "&H");
+  const accentBox = assColor(spec.accent_color ?? "#F5A623");
+  const k = W / 1080; // font scale for wide formats
+  const headSize = Math.round((tall ? 132 : 104) * k);
+  const lines: string[] = [];
+  const ev = (start: number, end: number, style: string, text: string, layer = 1) =>
+    lines.push(`Dialogue: ${layer},${ts(start)},${ts(end)},${style},,0,0,0,,${text}`);
+
+  // Headline block sits in the lower third, above the app UI zone.
+  const headY = tall ? Math.round(H * 0.715) : Math.round(H * 0.70);
+  const subY = headY + Math.round(30 * k);
+  const footY = H - (tall ? 290 : 40);
+
+  spec.scenes.forEach((sc, i) => {
+    const s0 = i * (sceneSeconds - FADE);
+    const a = s0 + (i === 0 ? 0.2 : 0.35), b = s0 + sceneSeconds - 0.15;
+    ev(a, b, "Head", `{\\an2\\fad(250,200)\\move(${W / 2},${headY + 50},${W / 2},${headY},0,420)}${assText(sc.headline.toUpperCase(), accent, undefined, true)}`);
+    if (sc.subline) ev(a + 0.25, b, "Sub", `{\\an8\\fad(250,200)\\pos(${W / 2},${subY})}${assText(sc.subline, accent, "&HE3DDD6&")}`);
+  });
+
+  // End card
+  const e0 = total - END_CARD;
+  ev(e0 - 0.1, total + 1, "Shade", `{\\an7\\pos(0,0)\\fad(450,0)\\p1}m 0 0 l ${W} 0 ${W} ${H} 0 ${H}{\\p0}`, 0);
+  const ctaHead = spec.cta_headline?.trim();
+  const mid = H / 2;
+  if (ctaHead) ev(e0 + 0.15, total + 1, "CtaHead", `{\\an2\\fad(300,0)\\move(${W / 2},${mid - 90 * k + 50},${W / 2},${mid - 90 * k},0,450)}${assText(ctaHead.toUpperCase(), accent, undefined, true)}`);
+  ev(e0 + 0.45, total + 1, "Button", `{\\an8\\fad(250,0)\\pos(${W / 2},${mid + (ctaHead ? 20 : -60) * k})}${assText(spec.cta_button.toUpperCase(), accent, "&H100D0A&")}`);
+  if (spec.website) ev(e0 + 0.7, total + 1, "Url", `{\\an8\\fad(250,0)\\pos(${W / 2},${mid + (ctaHead ? 220 : 140) * k})}${assText(spec.website, accent)}`);
+
+  // Brand (hidden on the end card, where the button and site carry it) and small print
+  ev(0, e0, "Brand", `{\\an8\\pos(${W / 2},${tall ? 120 : 50})\\fad(300,300)}${assText(spec.brand_name, accent)}`);
+  if (spec.disclaimer) ev(0, total + 1, "Foot", `{\\an2\\pos(${W / 2},${footY})}${assText(spec.disclaimer, accent, "&HD9D2C9&")}`);
+
+  // With BorderStyle 3 libass fills the box with OutlineColour.
+  const style = (name: string, font: string, size: number, color: string, bold: number, outline: number, shadow: number, back = "&H96000000", borderStyle = 1, marginLR = 70, outlineColour = "&HC8000000", spacing = 0) =>
+    `Style: ${name},${font},${size},${color},${color},${outlineColour},${back},${bold},0,0,0,100,100,${spacing},0,${borderStyle},${outline},${shadow},2,${marginLR},${marginLR},0,1`;
+
+  return [
+    "[Script Info]", "ScriptType: v4.00+", `PlayResX: ${W}`, `PlayResY: ${H}`, "WrapStyle: 0", "ScaledBorderAndShadow: yes", "YCbCr Matrix: TV.709", "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    style("Head", "Oswald", headSize, "&H00FFFFFF", -1, 0, 5, "&H78000000"),
+    style("Sub", "IBM Plex Sans", Math.round(50 * k), "&H00E3DDD6", 0, 0, 3, "&H78000000", 1, 90),
+    style("Brand", "Oswald", Math.round(66 * k), "&H00FFFFFF", -1, 0, 4, "&H78000000", 1, 70, "&HC8000000", 2),
+    style("CtaHead", "Oswald", Math.round((tall ? 118 : 92) * k), "&H00FFFFFF", -1, 0, 4, "&H78000000"),
+    style("Button", "Oswald", Math.round(70 * k), "&H00100D0A", -1, 28, 0, "&H00000000", 3, 70, accentBox, 1),
+    style("Url", "JetBrains Mono", Math.round(76 * k), "&H00FFFFFF", -1, 0, 4, "&H78000000"),
+    style("Foot", "IBM Plex Sans", Math.round(24 * k), "&H00D9D2C9", 0, 0, 2, "&H96000000", 1, 110),
+    style("Shade", "Arial", 20, "&H50000000", 0, 0, 0),
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ...lines,
+  ].join("\n");
+}
+
+export async function probeHasAudio(ffmpeg: string, file: string): Promise<boolean> {
+  const out = await run(ffmpeg, ["-hide_banner", "-i", file], true);
+  return /Stream #\d+:\d+.*: Audio:/.test(out);
+}
+
+// ffmpeg prints pages of stream info; keep the lines that explain a failure.
+function errorLines(err: string) {
+  const hits = err.split("\n").filter(l => /error|invalid|no such|failed|unable|cannot|not found/i.test(l));
+  return (hits.length ? hits.slice(-8).join("\n") : err.slice(-800)).slice(0, 1500);
+}
+
+function run(bin: string, args: string[], allowFail = false): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const p = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    p.stderr.on("data", d => { err += d.toString(); if (err.length > 200_000) err = err.slice(-100_000); });
+    p.on("error", reject);
+    p.on("close", code => (code === 0 || allowFail ? resolve(err) : reject(new Error(`ffmpeg failed (${code}): ${errorLines(err)}`))));
+  });
+}
+
+// clips[i] is the local file for scenes[i]; the first clip is reused,
+// darkened, under the end card.
+export async function renderPromo(opts: {
+  ffmpeg: string; workDir: string; fontsDir: string; shadePng?: string;
+  spec: PromoRenderSpec; clips: string[]; sceneSeconds: number; out: string;
+}) {
+  const { ffmpeg, workDir, fontsDir, spec, clips, sceneSeconds: L, out } = opts;
+  const [W, H] = DIMS[spec.aspect ?? "9:16"];
+  const n = clips.length;
+  if (n !== spec.scenes.length) throw new Error("one clip per scene is required");
+  const total = n * L - FADE * (n - 1) + END_CARD - FADE;
+
+  await fs.mkdir(workDir, { recursive: true });
+  const assPath = path.join(workDir, "promo.ass");
+  await fs.writeFile(assPath, buildAss(spec, L, total), "utf8");
+
+  const hasAudio = await Promise.all(clips.map(c => probeHasAudio(ffmpeg, c)));
+  const args: string[] = ["-hide_banner", "-y"];
+  clips.forEach(c => args.push("-i", c));
+  args.push("-i", clips[0]); // end card background
+  const endIdx = n;
+  const useShade = !!opts.shadePng;
+  if (useShade) args.push("-loop", "1", "-i", opts.shadePng!);
+  const shadeIdx = n + 1;
+
+  const f: string[] = [];
+  const norm = `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=bicubic,crop=${W}:${H},setsar=1,fps=30,format=yuv420p`;
+  for (let i = 0; i < n; i++) {
+    f.push(`[${i}:v]${norm},trim=0:${L},setpts=PTS-STARTPTS,fps=30,settb=1/30[v${i}]`);
+  }
+  // End card background: first clip, slowed and pushed in slightly.
+  f.push(`[${endIdx}:v]${norm},setpts=2*PTS,fps=30,trim=0:${END_CARD},setpts=PTS-STARTPTS,scale=${Math.round(W * 1.08)}:-2,crop=${W}:${H},fps=30,settb=1/30[vend]`);
+
+  let last = "v0";
+  let offset = L - FADE;
+  for (let i = 1; i < n; i++) {
+    f.push(`[${last}][v${i}]xfade=transition=fade:duration=${FADE}:offset=${offset.toFixed(3)}[x${i}]`);
+    last = `x${i}`;
+    offset += L - FADE;
+  }
+  f.push(`[${last}][vend]xfade=transition=fade:duration=${FADE}:offset=${offset.toFixed(3)}[vcat]`);
+  let v = "vcat";
+  if (useShade) { f.push(`[${shadeIdx}:v]scale=${W}:${H},format=rgba[sh]`, `[vcat][sh]overlay=0:0:shortest=1[vsh]`); v = "vsh"; }
+  const esc = (p: string) => p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+  f.push(`[${v}]ass='${esc(assPath)}':fontsdir='${esc(fontsDir)}',trim=0:${total.toFixed(3)},format=yuv420p[vout]`);
+
+  // Audio: each clip's own sound (or silence), crossfaded like the picture.
+  const aud: string[] = [];
+  for (let i = 0; i < n; i++) {
+    if (hasAudio[i]) f.push(`[${i}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${L},asetpts=PTS-STARTPTS,apad=whole_dur=${L}[a${i}]`);
+    else f.push(`anullsrc=r=48000:cl=stereo,atrim=0:${L}[a${i}]`);
+    aud.push(`a${i}`);
+  }
+  if (hasAudio[0]) f.push(`[${endIdx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${END_CARD / 2},asetpts=PTS-STARTPTS,atempo=0.5,volume=0.6,apad=whole_dur=${END_CARD}[aend]`);
+  else f.push(`anullsrc=r=48000:cl=stereo,atrim=0:${END_CARD}[aend]`);
+  aud.push("aend");
+  let al = aud[0];
+  for (let i = 1; i < aud.length; i++) {
+    f.push(`[${al}][${aud[i]}]acrossfade=d=${FADE}:c1=tri:c2=tri[ac${i}]`);
+    al = `ac${i}`;
+  }
+  f.push(`[${al}]atrim=0:${total.toFixed(3)},afade=t=out:st=${(total - 1.2).toFixed(3)}:d=1.2[aout]`);
+
+  args.push(
+    "-filter_complex", f.join(";"),
+    "-map", "[vout]", "-map", "[aout]",
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "6M", "-bufsize", "12M",
+    "-profile:v", "high", "-pix_fmt", "yuv420p", "-r", "30",
+    "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-t", total.toFixed(3), out,
+  );
+  await run(ffmpeg, args);
+  return { totalSeconds: +total.toFixed(2) };
+}

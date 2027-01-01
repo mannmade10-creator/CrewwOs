@@ -758,6 +758,47 @@ export const TOOL_DEFINITIONS: Record<string, any> = {
       required: ["endpoint", "params"],
     },
   },
+  promo_video_create: {
+    name: "promo_video_create",
+    description: "Make a FINISHED 15–30 second promo video, ready to post: AI video scenes (Higgsfield, Happy Horse model by default) joined with transitions, your headline on each scene, brand name, an end card with call-to-action button and website, optional disclaimer, and sound, exported as MP4 that plays everywhere. Runs in the background (usually 5–10 minutes); returns a promo_id. Scenes: 15s → 3, 20s → 4, 25s → 5, 30s → 6. Check with promo_video_status. Never promise a posting time; this only makes the file.",
+    input_schema: {
+      type: "object",
+      properties: {
+        brand_name: { type: "string", description: "Shown at the top of every scene. Wrap part in *asterisks* to color it with the accent, e.g. 'PREDYCT*IT*'." },
+        duration_seconds: { type: "number", description: "15 to 30. Default 20." },
+        aspect_ratio: { type: "string", enum: ["9:16", "1:1", "16:9"], description: "9:16 (default) for TikTok/Reels/Shorts/Stories, 1:1 feed, 16:9 YouTube." },
+        accent_color: { type: "string", description: "Brand accent as #RRGGBB, used for highlighted words and the button. Default #F5A623." },
+        visual_style: { type: "string", description: "Look applied to every scene, e.g. 'night stadium, amber and green lighting, moody, cinematic'." },
+        scenes: {
+          type: "array",
+          description: "One entry per scene, in order.",
+          items: {
+            type: "object",
+            properties: {
+              visual_prompt: { type: "string", description: "What the camera shows (people, place, action, camera move). Never ask for text, logos, brand names, real celebrities, team logos or uniforms; the words are added on top automatically." },
+              headline: { type: "string", description: "3–8 words shown big on this scene. Wrap the punch phrase in *asterisks* to color it and put it on its own line, e.g. 'Know your odds *before you lock in.*'" },
+              subline: { type: "string", description: "Optional supporting line, under ~90 characters." },
+              image_url: { type: "string", description: "Optional public https link to a photo to animate for this scene (e.g. the owner or a product). Only use a real person's photo with their confirmed consent." },
+            },
+            required: ["visual_prompt", "headline"],
+          },
+        },
+        cta_headline: { type: "string", description: "End card headline, e.g. 'Upload your slip. *See the odds on every pick.*'" },
+        cta_button: { type: "string", description: "End card button text, e.g. 'First slip free', 'Book today', 'Shop now'." },
+        website: { type: "string", description: "Shown on the end card, e.g. 'predyctit.com'." },
+        disclaimer: { type: "string", description: "Small print shown throughout (required for gambling/sports predictions, finance, health, contests)." },
+      },
+      required: ["brand_name", "scenes", "cta_button"],
+    },
+  },
+  promo_video_status: {
+    name: "promo_video_status",
+    description: "Progress of promo videos made with promo_video_create: clips ready, rendering, or the finished video_url. Omit promo_id to list the 5 most recent.",
+    input_schema: {
+      type: "object",
+      properties: { promo_id: { type: "string" } },
+    },
+  },
   higgsfield_job_wait: {
     name: "higgsfield_job_wait",
     description: "Wait for a Higgsfield image or video job and return its result. Finished files are copied to permanent storage and those URLs are returned. If it's still running when the wait ends, stop and tell the user the job_id so they can ask you to check it later; don't start a new wait in the same turn.",

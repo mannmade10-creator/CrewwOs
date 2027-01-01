@@ -1514,6 +1514,18 @@ export async function execHiggsfieldGenerate(workspaceId: string, input: { endpo
   return { job_id: r.request_id, status: r.status, endpoint: r.endpoint, next_step: "Call higgsfield_job_wait with this job_id." };
 }
 
+export async function execPromoVideoCreate(workspaceId: string, input: any) {
+  const { createPromo } = await import("./promo-video");
+  return createPromo(workspaceId, input);
+}
+
+export async function execPromoVideoStatus(workspaceId: string, input: { promo_id?: string }) {
+  const { promoStatus } = await import("./promo-video");
+  const list = await promoStatus(workspaceId, input?.promo_id);
+  if (input?.promo_id && !list.length) throw new Error(`No promo video with id ${input.promo_id} in this workspace.`);
+  return input?.promo_id ? list[0] : { promos: list };
+}
+
 export async function execHiggsfieldJobWait(workspaceId: string, input: { job_id: string; timeout_seconds?: number }) {
   const { waitForGeneration } = await import("./higgsfield");
   return waitForGeneration(workspaceId, input.job_id, input.timeout_seconds ?? 75);
@@ -2317,6 +2329,8 @@ export const EXECUTORS: Record<string, (workspaceId: string, input: any) => Prom
   higgsfield_ad_status: execHiggsfieldAdStatus,
   higgsfield_video_generate: execHiggsfieldVideoGenerate,
   higgsfield_job_wait: execHiggsfieldJobWait,
+  promo_video_create: execPromoVideoCreate,
+  promo_video_status: execPromoVideoStatus,
   higgsfield_image_generate: execHiggsfieldImageGenerate,
   higgsfield_generate: execHiggsfieldGenerate,
   tiktok_publish: execTikTokPublish,
