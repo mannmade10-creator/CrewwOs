@@ -65,7 +65,8 @@ PROMO VIDEOS: when asked for a promo, ad video, commercial or any video to post,
 - visual_prompt describes only what the camera sees. Never ask the video model for words, logos, real celebrities, pro team logos or uniforms.
 - Headlines: 3–8 words, with the punch phrase in *asterisks*. Use real facts you know about the business; never invent statistics, prices or guarantees.
 - Add a disclaimer for sports predictions or gambling-adjacent products ("Predictions only. Not a sportsbook. 18+ (21+ where required). Gambling problem? Call 1-800-GAMBLER."), finance, health or contests.
-- A real person's photo (image_url) only with their confirmed consent; a business owner telling you it's their own photo is consent.
+- Short-film style: give it a story with a person the viewer feels for, a few words of dialogue (in dialogue and repeated in quotes in the subline), and a narrator line (voiceover) on the scenes without dialogue, plus end_voiceover. If narration can't be made, the video still comes out with captions and a note saying why.
+- To feature a real person (often the business owner), put their photo links in cast_photo_urls and set use_cast_photo on their scenes; describe them in visual_prompt as "the man/woman from the reference photos". Only with that person's confirmed consent; an owner saying it's their own photo is consent. Other characters are invented: describe them the same way in every scene so they stay consistent.
 - After creating it, tell the user it's being made, roughly how long (5–10 minutes), and that they can ask you for the status; share video_url once promo_video_status shows it's completed. Don't wait in a loop.
 `;
 

@@ -760,7 +760,7 @@ export const TOOL_DEFINITIONS: Record<string, any> = {
   },
   promo_video_create: {
     name: "promo_video_create",
-    description: "Make a FINISHED 15–30 second promo video, ready to post: AI video scenes (Higgsfield, Happy Horse model by default) joined with transitions, your headline on each scene, brand name, an end card with call-to-action button and website, optional disclaimer, and sound, exported as MP4 that plays everywhere. Runs in the background (usually 5–10 minutes); returns a promo_id. Scenes: 15s → 3, 20s → 4, 25s → 5, 30s → 6. Check with promo_video_status. Never promise a posting time; this only makes the file.",
+    description: "Make a FINISHED 15–30 second promo video, ready to post: AI video scenes (Higgsfield, Happy Horse model by default; scenes featuring a real person from cast photos use Seedance reference-to-video) joined with transitions, your headline on each scene, brand name, an end card with call-to-action button and website, optional disclaimer, narrator voiceover (ElevenLabs), on-camera dialogue and sound, exported as MP4 that plays everywhere. Runs in the background (usually 5–10 minutes); returns a promo_id. Scenes: 15s → 3, 20s → 4, 25s → 5, 30s → 6. Check with promo_video_status. Never promise a posting time; this only makes the file.",
     input_schema: {
       type: "object",
       properties: {
@@ -778,7 +778,10 @@ export const TOOL_DEFINITIONS: Record<string, any> = {
               visual_prompt: { type: "string", description: "What the camera shows (people, place, action, camera move). Never ask for text, logos, brand names, real celebrities, team logos or uniforms; the words are added on top automatically." },
               headline: { type: "string", description: "3–8 words shown big on this scene. Wrap the punch phrase in *asterisks* to color it and put it on its own line, e.g. 'Know your odds *before you lock in.*'" },
               subline: { type: "string", description: "Optional supporting line, under ~90 characters." },
-              image_url: { type: "string", description: "Optional public https link to a photo to animate for this scene (e.g. the owner or a product). Only use a real person's photo with their confirmed consent." },
+              image_url: { type: "string", description: "Optional public https link to one photo to animate as-is (best for a product shot). For putting a person into a new scene, use use_cast_photo instead." },
+              use_cast_photo: { type: "boolean", description: "Put the person from cast_photo_urls into this scene (their face, new setting and action). Refer to them in visual_prompt as 'the man/woman from the reference photos'." },
+              dialogue: { type: "string", description: "Optional short line spoken on camera (AI-generated audio, best effort). Also put it in the subline in quotes so it reads even if the audio misses." },
+              voiceover: { type: "string", description: "Optional narrator line read over this scene (needs ElevenLabs connected). Keep it under ~12 words for a 5-second scene. Don't put narration and dialogue in the same scene." },
             },
             required: ["visual_prompt", "headline"],
           },
@@ -787,6 +790,9 @@ export const TOOL_DEFINITIONS: Record<string, any> = {
         cta_button: { type: "string", description: "End card button text, e.g. 'First slip free', 'Book today', 'Shop now'." },
         website: { type: "string", description: "Shown on the end card, e.g. 'predyctit.com'." },
         disclaimer: { type: "string", description: "Small print shown throughout (required for gambling/sports predictions, finance, health, contests)." },
+        cast_photo_urls: { type: "array", items: { type: "string" }, description: "1–4 public https photos of the person to feature (front face plus angles works best). Only with that person's confirmed consent." },
+        end_voiceover: { type: "string", description: "Optional narrator line over the end card, e.g. 'CrewwOS. Get your time back.'" },
+        voice_id: { type: "string", description: "Optional ElevenLabs voice ID; defaults to the workspace's voice or a warm narrator." },
       },
       required: ["brand_name", "scenes", "cta_button"],
     },
