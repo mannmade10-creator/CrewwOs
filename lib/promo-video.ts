@@ -18,16 +18,26 @@ import os from "node:os";
 import { promises as fs } from "node:fs";
 import { supabaseAdmin } from "./supabase";
 import { submitGeneration, getStatus } from "./higgsfield";
+import { getIntegrationCredentials } from "./integrations";
 import { renderPromo, planTiming, scenesForDuration, type PromoRenderSpec } from "./promo-render";
 
 const BUCKET = "crewos-assets";
 export const PROMO_ENDPOINT = process.env.PROMO_VIDEO_ENDPOINT || "alibaba/happy-horse/text-to-video";
 export const PROMO_IMAGE_ENDPOINT = process.env.PROMO_IMAGE_TO_VIDEO_ENDPOINT || "bytedance/seedance-2.0/image-to-video";
+// Puts the person from the cast photos into a brand-new scene (1–9 reference images).
+export const PROMO_REFERENCE_ENDPOINT = process.env.PROMO_REFERENCE_ENDPOINT || "bytedance/seedance-2.0/reference-to-video";
+const DEFAULT_VOICE_ID = process.env.ELEVENLABS_VOICE_ID || "JBFqnCBsd6RMkjVDRZzb"; // ElevenLabs premade narrator
 export const CLIP_SECONDS = Number(process.env.PROMO_CLIP_SECONDS || 5);
 const MAX_ATTEMPTS = 2;
 const RENDER_STALE_MS = 7 * 60_000;
 
-export type PromoSceneInput = { visual_prompt: string; headline: string; subline?: string; image_url?: string };
+export type PromoSceneInput = {
+  visual_prompt: string; headline: string; subline?: string;
+  image_url?: string;        // animate this exact photo
+  use_cast_photo?: boolean;  // put the person from cast_photo_urls into this scene
+  dialogue?: string;         // line spoken on camera (AI audio; also worth showing in subline)
+  voiceover?: string;        // narrator line read over this scene
+};
 export type PromoCreateInput = {
   brand_name: string;
   duration_seconds?: number;
@@ -39,16 +49,26 @@ export type PromoCreateInput = {
   cta_button: string;
   website?: string;
   disclaimer?: string;
+  cast_photo_urls?: string[]; // 1–4 public photos of the person to feature (with their consent)
+  end_voiceover?: string;     // narrator line over the end card
+  voice_id?: string;          // ElevenLabs voice; default is the workspace's or a warm narrator
 };
 
 type SceneRow = PromoSceneInput & { job_id: string; endpoint: string; params: Record<string, unknown>; status: string; attempts: number; clip_url?: string; error?: string };
 
 function clipParams(scene: PromoSceneInput, input: PromoCreateInput) {
   const style = input.visual_style ? ` ${input.visual_style.trim()}.` : "";
-  const prompt = `${scene.visual_prompt.trim()}.${style} Cinematic, high quality, smooth camera motion. No text, no captions, no logos, no watermarks.`.replace(/\.\./g, ".");
-  const params: Record<string, unknown> = { prompt, duration: CLIP_SECONDS, aspect_ratio: input.aspect_ratio ?? "9:16", resolution: "720p" };
-  if (scene.image_url) params.image_url = scene.image_url;
-  return { endpoint: scene.image_url ? PROMO_IMAGE_ENDPOINT : PROMO_ENDPOINT, params };
+  const spoken = scene.dialogue?.trim() ? ` Spoken on camera, clearly and naturally: "${scene.dialogue.trim().replace(/"/g, "'")}".` : "";
+  const prompt = `${scene.visual_prompt.trim()}.${style}${spoken} Cinematic, high quality, smooth camera motion. No text, no captions, no logos, no watermarks.`.replace(/\.\./g, ".");
+  const aspect = input.aspect_ratio ?? "9:16";
+  const cast = (input.cast_photo_urls ?? []).filter(u => /^https:\/\//i.test(u)).slice(0, 4);
+  if (scene.use_cast_photo && cast.length) {
+    return { endpoint: PROMO_REFERENCE_ENDPOINT, params: { prompt, image_urls: cast, duration: CLIP_SECONDS, aspect_ratio: aspect, resolution: "720p", generate_audio: true } };
+  }
+  if (scene.image_url) {
+    return { endpoint: PROMO_IMAGE_ENDPOINT, params: { prompt, image_url: scene.image_url, duration: CLIP_SECONDS, aspect_ratio: aspect, resolution: "720p", generate_audio: true } };
+  }
+  return { endpoint: PROMO_ENDPOINT, params: { prompt, duration: CLIP_SECONDS, aspect_ratio: aspect, resolution: "720p" } as Record<string, unknown> };
 }
 
 export async function createPromo(workspaceId: string, input: PromoCreateInput) {
@@ -61,6 +81,9 @@ export async function createPromo(workspaceId: string, input: PromoCreateInput) 
     throw new Error(`Give ${needed} scenes for a ${duration}-second video (15s → 3, 20s → 4, 25s → 5, 30s → 6). Each needs a visual_prompt and a headline.`);
   }
   for (const s of scenes) if (s.image_url && !/^https:\/\//i.test(s.image_url)) throw new Error(`image_url must be a public https link: ${s.image_url}`);
+  if (scenes.some(s => s.use_cast_photo) && !(input.cast_photo_urls ?? []).some(u => /^https:\/\//i.test(u))) {
+    throw new Error("Scenes use use_cast_photo, but cast_photo_urls has no public https photo link.");
+  }
   const timing = planTiming(scenes.length, duration, CLIP_SECONDS);
 
   // Submit every clip up front so they render in parallel.
@@ -80,6 +103,8 @@ export async function createPromo(workspaceId: string, input: PromoCreateInput) 
     website: input.website,
     disclaimer: input.disclaimer,
     duration_seconds: duration,
+    end_voiceover: input.end_voiceover,
+    voice_id: input.voice_id,
   };
   const { data, error } = await supabaseAdmin()
     .from("promo_videos")
@@ -139,6 +164,39 @@ function ffmpegPath(): string {
   return p;
 }
 
+// Narrator lines via ElevenLabs (Higgsfield's API has no text-to-speech).
+// Key from the workspace's ElevenLabs integration or ELEVENLABS_API_KEY.
+async function makeVoiceovers(promo: any, work: string): Promise<{ voiceovers: (string | null)[]; endVoiceover: string | null; warning?: string }> {
+  const lines: (string | undefined)[] = (promo.scenes as SceneRow[]).map(s => s.voiceover?.trim() || undefined);
+  const endLine: string | undefined = promo.spec?.end_voiceover?.trim() || undefined;
+  if (!lines.some(Boolean) && !endLine) return { voiceovers: [], endVoiceover: null };
+  let key = "", voice = "";
+  try {
+    const c = await getIntegrationCredentials(promo.workspace_id, "elevenlabs");
+    key = (c.api_key ?? "").trim(); voice = (c.voice_id ?? "").trim();
+  } catch { /* not connected */ }
+  key ||= (process.env.ELEVENLABS_API_KEY ?? "").trim();
+  voice = (promo.spec?.voice_id || voice || DEFAULT_VOICE_ID).trim();
+  if (!key) return { voiceovers: [], endVoiceover: null, warning: "Made without narration: connect ElevenLabs on the Integrations page to add the voiceover." };
+  const speak = async (text: string, file: string) => {
+    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`, {
+      method: "POST",
+      headers: { "xi-api-key": key, "Content-Type": "application/json", Accept: "audio/mpeg" },
+      body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.2 } }),
+    });
+    if (!res.ok) throw new Error(`ElevenLabs ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    await fs.writeFile(file, Buffer.from(await res.arrayBuffer()));
+    return file;
+  };
+  try {
+    const voiceovers = await Promise.all(lines.map((t, i) => (t ? speak(t, path.join(work, `vo${i}.mp3`)) : Promise.resolve(null))));
+    const endVoiceover = endLine ? await speak(endLine, path.join(work, "vo-end.mp3")) : null;
+    return { voiceovers, endVoiceover };
+  } catch (e: any) {
+    return { voiceovers: [], endVoiceover: null, warning: `Made without narration: ${String(e.message).slice(0, 250)}` };
+  }
+}
+
 async function renderOne(promo: any) {
   const supabase = supabaseAdmin();
   const work = path.join(os.tmpdir(), `promo-${promo.id}`);
@@ -158,17 +216,18 @@ async function renderOne(promo: any) {
       disclaimer: promo.spec.disclaimer,
       scenes: scenes.map(s => ({ headline: s.headline, subline: s.subline })),
     };
+    const { voiceovers, endVoiceover, warning } = await makeVoiceovers(promo, work);
     const assets = path.join(process.cwd(), "assets", "promo");
     const out = path.join(work, "promo.mp4");
     const { totalSeconds } = await renderPromo({
       ffmpeg: ffmpegPath(), workDir: work, fontsDir: path.join(assets, "fonts"), shadePng: path.join(assets, "shade.png"),
-      spec, clips, sceneSeconds: Number(promo.scene_seconds), out,
+      spec, clips, sceneSeconds: Number(promo.scene_seconds), out, voiceovers, endVoiceover,
     });
     const key = `promos/${promo.workspace_id}/${promo.id}.mp4`;
     const { error } = await supabase.storage.from(BUCKET).upload(key, await fs.readFile(out), { contentType: "video/mp4", upsert: true });
     if (error) throw new Error(`Saving the video failed: ${error.message}`);
     const url = supabase.storage.from(BUCKET).getPublicUrl(key).data.publicUrl;
-    await supabase.from("promo_videos").update({ status: "completed", output_url: url, total_seconds: totalSeconds, error: null, updated_at: new Date().toISOString() }).eq("id", promo.id);
+    await supabase.from("promo_videos").update({ status: "completed", output_url: url, total_seconds: totalSeconds, error: warning ?? null, updated_at: new Date().toISOString() }).eq("id", promo.id);
     return url;
   } finally {
     await fs.rm(work, { recursive: true, force: true }).catch(() => {});
@@ -243,7 +302,8 @@ export async function promoStatus(workspaceId: string, promoId?: string) {
       clips_ready: `${done}/${total}`,
       length_seconds: p.total_seconds,
       video_url: p.output_url ?? undefined,
-      error: p.error ?? undefined,
+      error: p.status === "completed" ? undefined : p.error ?? undefined,
+      warning: p.status === "completed" && p.error ? p.error : undefined,
       note: p.status === "generating" && minutes > 20
         ? "This is taking longer than usual. If clips are all ready but it hasn't rendered, the background job (Supabase cron calling /api/promo/tick) may not be set up."
         : p.status === "completed" ? "Finished H.264 MP4: plays in any browser and uploads directly to TikTok, Reels, Shorts and Facebook." : undefined,

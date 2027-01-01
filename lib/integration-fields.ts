@@ -254,6 +254,17 @@ export const PROVIDERS: Provider[] = [
   },
 
   {
+    id: "elevenlabs",
+    name: "ElevenLabs (voiceover)",
+    desc: "Narrator voice for promo videos. Create an API key at elevenlabs.io (Profile → API keys). Optional: a Voice ID from your ElevenLabs voice library; leave blank for the default narrator.",
+    usedBy: ["ads", "cmo", "biz_marketing", "trades_marketing", "ecom_marketing", "resto_marketing"],
+    fields: [
+      { key: "api_key", label: "API Key", placeholder: "from elevenlabs.io", secret: true },
+      { key: "voice_id", label: "Voice ID (optional)", placeholder: "leave blank for the default narrator", optional: true },
+    ],
+  },
+
+  {
     id: "lob",
     name: "Lob",
     desc: "Direct mail platform. Luna uses this to send postcards and EDDM campaigns to local business zip codes.",

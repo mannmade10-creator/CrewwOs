@@ -131,6 +131,12 @@ export function buildAss(spec: PromoRenderSpec, sceneSeconds: number, total: num
   ].join("\n");
 }
 
+export async function probeDuration(ffmpeg: string, file: string): Promise<number> {
+  const out = await run(ffmpeg, ["-hide_banner", "-i", file], true);
+  const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(out);
+  return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0;
+}
+
 export async function probeHasAudio(ffmpeg: string, file: string): Promise<boolean> {
   const out = await run(ffmpeg, ["-hide_banner", "-i", file], true);
   return /Stream #\d+:\d+.*: Audio:/.test(out);
@@ -157,6 +163,8 @@ function run(bin: string, args: string[], allowFail = false): Promise<string> {
 export async function renderPromo(opts: {
   ffmpeg: string; workDir: string; fontsDir: string; shadePng?: string;
   spec: PromoRenderSpec; clips: string[]; sceneSeconds: number; out: string;
+  // Narration: voiceover[i] plays over scene i; endVoiceover over the end card.
+  voiceovers?: (string | null | undefined)[]; endVoiceover?: string | null;
 }) {
   const { ffmpeg, workDir, fontsDir, spec, clips, sceneSeconds: L, out } = opts;
   const [W, H] = DIMS[spec.aspect ?? "9:16"];
@@ -176,6 +184,21 @@ export async function renderPromo(opts: {
   const useShade = !!opts.shadePng;
   if (useShade) args.push("-loop", "1", "-i", opts.shadePng!);
   const shadeIdx = n + 1;
+
+  // Narration inputs, each placed where its scene starts.
+  type Vo = { idx: number; start: number; room: number; dur: number };
+  const vos: Vo[] = [];
+  let nextIdx = useShade ? n + 2 : n + 1;
+  const voList: { file: string; start: number; room: number }[] = [];
+  (opts.voiceovers ?? []).forEach((file, i) => {
+    if (file) voList.push({ file, start: i * (L - FADE) + 0.3, room: L - 0.45 });
+  });
+  if (opts.endVoiceover) voList.push({ file: opts.endVoiceover, start: total - END_CARD + 0.25, room: END_CARD - 0.6 });
+  for (const v of voList) {
+    const dur = await probeDuration(ffmpeg, v.file);
+    args.push("-i", v.file);
+    vos.push({ idx: nextIdx++, start: v.start, room: v.room, dur });
+  }
 
   const f: string[] = [];
   const norm = `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=bicubic,crop=${W}:${H},setsar=1,fps=30,format=yuv420p`;
@@ -213,7 +236,24 @@ export async function renderPromo(opts: {
     f.push(`[${al}][${aud[i]}]acrossfade=d=${FADE}:c1=tri:c2=tri[ac${i}]`);
     al = `ac${i}`;
   }
-  f.push(`[${al}]atrim=0:${total.toFixed(3)},afade=t=out:st=${(total - 1.2).toFixed(3)}:d=1.2[aout]`);
+  if (vos.length) {
+    // Scene sound (including any on-camera dialogue) dips only while the
+    // narrator speaks; lines that run long are sped up slightly (max 1.3x).
+    const voLabels: string[] = [];
+    vos.forEach((v, j) => {
+      const tempo = v.dur > v.room ? Math.min(1.3, v.dur / v.room) : 1;
+      const ms = Math.round(v.start * 1000);
+      f.push(`[${v.idx}:a]aresample=48000,aformat=channel_layouts=stereo,${tempo > 1 ? `atempo=${tempo.toFixed(3)},` : ""}volume=1.5,adelay=${ms}|${ms},apad=whole_dur=${total.toFixed(3)}[vo${j}]`);
+      voLabels.push(`[vo${j}]`);
+    });
+    if (voLabels.length > 1) f.push(`${voLabels.join("")}amix=inputs=${voLabels.length}:duration=longest:dropout_transition=0:normalize=0[vosum]`);
+    else f.push(`${voLabels[0]}anull[vosum]`);
+    f.push(`[vosum]asplit=2[vomain][vokey]`);
+    f.push(`[${al}][vokey]sidechaincompress=threshold=0.015:ratio=10:attack=15:release=450:makeup=1[aduck]`);
+    f.push(`[aduck][vomain]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[amix]`);
+    al = "amix";
+  }
+  f.push(`[${al}]atrim=0:${total.toFixed(3)},afade=t=out:st=${(total - 1.2).toFixed(3)}:d=1.2,alimiter=limit=0.95[aout]`);
 
   args.push(
     "-filter_complex", f.join(";"),
