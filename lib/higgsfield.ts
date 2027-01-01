@@ -111,8 +111,10 @@ async function persistOutputs(workspaceId: string, requestId: string, status: an
   return saved;
 }
 
-export async function waitForGeneration(workspaceId: string, requestId: string, timeoutSeconds = 120) {
-  const deadline = Date.now() + Math.min(Math.max(timeoutSeconds, 5), 240) * 1000;
+// Capped at 90s so a chat turn (Vercel limit 300s) can't run out of time
+// while waiting; long renders are picked up by checking again later.
+export async function waitForGeneration(workspaceId: string, requestId: string, timeoutSeconds = 75) {
+  const deadline = Date.now() + Math.min(Math.max(timeoutSeconds, 5), 90) * 1000;
   let delay = 3000;
   let status: any = await getStatus(workspaceId, requestId);
   while (!TERMINAL.has(status.status) && Date.now() + delay < deadline) {
@@ -126,5 +128,5 @@ export async function waitForGeneration(workspaceId: string, requestId: string, 
   if (TERMINAL.has(status.status)) {
     return { request_id: requestId, status: status.status, error: status.error ?? (status.status === "nsfw" ? "Rejected by Higgsfield content moderation. Reword the prompt." : null) };
   }
-  return { request_id: requestId, status: status.status, note: "Still generating. Call higgsfield_job_wait again with the same job_id in a minute." };
+  return { request_id: requestId, status: status.status, note: `Still rendering. Don't wait again in this turn: tell the user it's still rendering and give them job_id ${requestId} so they can ask you to check it in a minute or two.` };
 }
