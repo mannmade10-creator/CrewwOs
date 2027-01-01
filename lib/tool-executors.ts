@@ -1516,7 +1516,7 @@ export async function execHiggsfieldGenerate(workspaceId: string, input: { endpo
 
 export async function execHiggsfieldJobWait(workspaceId: string, input: { job_id: string; timeout_seconds?: number }) {
   const { waitForGeneration } = await import("./higgsfield");
-  return waitForGeneration(workspaceId, input.job_id, input.timeout_seconds ?? 120);
+  return waitForGeneration(workspaceId, input.job_id, input.timeout_seconds ?? 75);
 }
 
 // TikTok organic posting isn't built yet (it needs TikTok's Content Posting

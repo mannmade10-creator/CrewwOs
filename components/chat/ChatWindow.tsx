@@ -266,10 +266,15 @@ export default function ChatWindow({ agent, workspaceSlug, workspaceName, onClos
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workspaceSlug, agentSlug: agent.slug, message: userMsg, images: imagePayload, handoffNote: notePayload }),
       });
-      const data = await res.json();
+      const raw = await res.text();
+      let data: any = {};
+      try { data = JSON.parse(raw); } catch { /* not JSON: the server ran out of time or crashed */ }
 
-      if (!res.ok) {
-        setBubbles(b => [...b, { kind: "text", role: "assistant", text: `Error: ${data.error ?? "something went wrong"}` }]);
+      if (!res.ok || !raw.trim().startsWith("{")) {
+        const msg = res.status === 504 || !raw.trim().startsWith("{")
+          ? "That took longer than the 5-minute limit, so the reply was cut off. Any video job already started is still running in Higgsfield. Ask for one video at a time, or ask me to check the job again."
+          : `Error: ${data.error ?? "something went wrong"}`;
+        setBubbles(b => [...b, { kind: "text", role: "assistant", text: msg }]);
         setLoading(false);
         return;
       }

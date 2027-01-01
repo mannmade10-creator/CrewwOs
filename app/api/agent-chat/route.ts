@@ -5,6 +5,9 @@ import { getWorkspace } from "@/lib/supabase";
 import { runAgentTurn } from "@/lib/agent-runtime";
 import type { ImageAttachment } from "@/lib/agent-runtime";
 
+// Agent turns can include media generation; allow the Hobby-plan maximum.
+export const maxDuration = 300;
+
 export async function POST(req: NextRequest) {
   let agentSlug = "(unknown)";
   let workspaceSlug = "(unknown)";

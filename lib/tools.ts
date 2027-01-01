@@ -760,12 +760,12 @@ export const TOOL_DEFINITIONS: Record<string, any> = {
   },
   higgsfield_job_wait: {
     name: "higgsfield_job_wait",
-    description: "Wait for a Higgsfield image or video job and return its result. Finished files are copied to permanent storage and those URLs are returned. If it's still running when the wait ends, call again with the same job_id.",
+    description: "Wait for a Higgsfield image or video job and return its result. Finished files are copied to permanent storage and those URLs are returned. If it's still running when the wait ends, stop and tell the user the job_id so they can ask you to check it later; don't start a new wait in the same turn.",
     input_schema: {
       type: "object",
       properties: {
         job_id: { type: "string" },
-        timeout_seconds: { type: "number", description: "Max seconds to wait, default 120, max 240" },
+        timeout_seconds: { type: "number", description: "Max seconds to wait, default 75, max 90. Wait for at most one job per turn." },
       },
       required: ["job_id"],
     },
