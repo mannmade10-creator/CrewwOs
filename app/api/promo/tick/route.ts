@@ -14,7 +14,11 @@ async function handle(req: NextRequest) {
   // Values pasted into dashboards often pick up spaces, quotes or a newline,
   // so both sides are cleaned before comparing.
   const clean = (v?: string | null) => (v ?? "").trim().replace(/^["']|["']$/g, "").trim();
-  const sent = clean((req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, ""));
+  // The Authorization header is dropped when crewwos.com redirects to another
+  // host (e.g. www), so the cron also sends the secret as ?key=.
+  const sent = clean((req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, ""))
+    || clean(req.headers.get("x-promo-key"))
+    || clean(req.nextUrl.searchParams.get("key"));
   const expected = [process.env.PROMO_TICK_SECRET, process.env.CRON_SECRET].map(clean).filter(Boolean);
   if (!sent || !expected.includes(sent)) {
     console.warn("[promo/tick] unauthorized", {
