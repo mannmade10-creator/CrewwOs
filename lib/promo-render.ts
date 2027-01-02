@@ -258,7 +258,7 @@ export async function renderPromo(opts: {
   args.push(
     "-filter_complex", f.join(";"),
     "-map", "[vout]", "-map", "[aout]",
-    "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-maxrate", "6M", "-bufsize", "12M",
+    "-c:v", "libx264", "-preset", process.env.PROMO_X264_PRESET || "superfast", "-threads", "0", "-crf", "21", "-maxrate", "6M", "-bufsize", "12M",
     "-profile:v", "high", "-pix_fmt", "yuv420p", "-r", "30",
     "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-t", total.toFixed(3), out,
   );

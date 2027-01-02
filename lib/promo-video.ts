@@ -199,13 +199,17 @@ async function makeVoiceovers(promo: any, work: string): Promise<{ voiceovers: (
 
 async function renderOne(promo: any) {
   const supabase = supabaseAdmin();
+  // Each step is written to the row, so a render that gets cut off shows where.
+  const stage = (s: string) => supabase.from("promo_videos").update({ error: `Rendering: ${s} (started ${new Date().toISOString()})` }).eq("id", promo.id);
   const work = path.join(os.tmpdir(), `promo-${promo.id}`);
   await fs.rm(work, { recursive: true, force: true });
   await fs.mkdir(work, { recursive: true });
   try {
     const scenes: SceneRow[] = promo.scenes;
     const clips = scenes.map((_, i) => path.join(work, `clip${i}.mp4`));
+    await stage("downloading clips");
     await Promise.all(scenes.map((s, i) => download(s.clip_url!, clips[i])));
+    await stage("recording narration");
     const spec: PromoRenderSpec = {
       brand_name: promo.spec.brand_name,
       accent_color: promo.spec.accent_color,
@@ -217,12 +221,14 @@ async function renderOne(promo: any) {
       scenes: scenes.map(s => ({ headline: s.headline, subline: s.subline })),
     };
     const { voiceovers, endVoiceover, warning } = await makeVoiceovers(promo, work);
+    await stage("assembling video");
     const assets = path.join(process.cwd(), "assets", "promo");
     const out = path.join(work, "promo.mp4");
     const { totalSeconds } = await renderPromo({
       ffmpeg: ffmpegPath(), workDir: work, fontsDir: path.join(assets, "fonts"), shadePng: path.join(assets, "shade.png"),
       spec, clips, sceneSeconds: Number(promo.scene_seconds), out, voiceovers, endVoiceover,
     });
+    await stage("saving video");
     const key = `promos/${promo.workspace_id}/${promo.id}.mp4`;
     const { error } = await supabase.storage.from(BUCKET).upload(key, await fs.readFile(out), { contentType: "video/mp4", upsert: true });
     if (error) throw new Error(`Saving the video failed: ${error.message}`);
@@ -251,7 +257,7 @@ export async function tickPromos(opts: { render: boolean; workspaceId?: string; 
       const stale = !promo.render_started_at || Date.now() - new Date(promo.render_started_at).getTime() > RENDER_STALE_MS;
       if (!stale || !opts.render || rendered) { report.push({ id: promo.id, status: "rendering" }); continue; }
       if ((promo.render_attempts ?? 0) >= 2) {
-        await supabase.from("promo_videos").update({ status: "failed", error: "Rendering didn't finish after two tries." }).eq("id", promo.id);
+        await supabase.from("promo_videos").update({ status: "failed", error: `Rendering didn't finish after two tries. Last step reached: ${String(promo.error ?? "unknown").replace(/^Rendering: /, "")}` }).eq("id", promo.id);
         report.push({ id: promo.id, status: "failed" });
         continue;
       }
@@ -302,7 +308,8 @@ export async function promoStatus(workspaceId: string, promoId?: string) {
       clips_ready: `${done}/${total}`,
       length_seconds: p.total_seconds,
       video_url: p.output_url ?? undefined,
-      error: p.status === "completed" ? undefined : p.error ?? undefined,
+      progress: p.status === "rendering" && p.error?.startsWith("Rendering:") ? p.error : undefined,
+      error: p.status === "completed" || (p.status === "rendering" && p.error?.startsWith("Rendering:")) ? undefined : p.error ?? undefined,
       warning: p.status === "completed" && p.error ? p.error : undefined,
       note: p.status === "generating" && minutes > 20
         ? "This is taking longer than usual. If clips are all ready but it hasn't rendered, the background job (Supabase cron calling /api/promo/tick) may not be set up."

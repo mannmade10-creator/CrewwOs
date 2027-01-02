@@ -2,7 +2,7 @@
 // Background job for promo videos: checks Higgsfield clips and renders
 // finished promos. Called every minute by Supabase pg_cron
 // (supabase/promo-tick-cron.sql) with the PROMO_TICK_SECRET bearer token.
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { tickPromos } from "@/lib/promo-video";
 
 export const runtime = "nodejs";
@@ -33,13 +33,17 @@ async function handle(req: NextRequest) {
         : "PROMO_TICK_SECRET isn't set for this deployment (Vercel → Settings → Environment Variables → Production, then redeploy).",
     }, { status: 401 });
   }
-  try {
-    const report = await tickPromos({ render: true });
-    return NextResponse.json({ ok: true, report });
-  } catch (e: any) {
-    console.error("[promo/tick]", e);
-    return NextResponse.json({ ok: false, error: e.message }, { status: 500 });
-  }
+  // Answer right away and do the work afterwards: the cron only waits a few
+  // seconds, and a render must not depend on the caller staying connected.
+  after(async () => {
+    try {
+      const report = await tickPromos({ render: true });
+      if (report.length) console.log("[promo/tick]", JSON.stringify(report));
+    } catch (e: any) {
+      console.error("[promo/tick]", e);
+    }
+  });
+  return NextResponse.json({ ok: true, started: true });
 }
 
 export const GET = handle;
