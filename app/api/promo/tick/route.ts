@@ -11,10 +11,23 @@ export const dynamic = "force-dynamic";
 
 async function handle(req: NextRequest) {
   // PROMO_TICK_SECRET (set for the Supabase cron) or the usual CRON_SECRET.
-  const auth = req.headers.get("authorization");
-  const ok = [process.env.PROMO_TICK_SECRET, process.env.CRON_SECRET].some(s => s && auth === `Bearer ${s}`);
-  if (!ok) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  // Values pasted into dashboards often pick up spaces, quotes or a newline,
+  // so both sides are cleaned before comparing.
+  const clean = (v?: string | null) => (v ?? "").trim().replace(/^["']|["']$/g, "").trim();
+  const sent = clean((req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, ""));
+  const expected = [process.env.PROMO_TICK_SECRET, process.env.CRON_SECRET].map(clean).filter(Boolean);
+  if (!sent || !expected.includes(sent)) {
+    console.warn("[promo/tick] unauthorized", {
+      sentLength: sent.length,
+      promoSecretSet: !!clean(process.env.PROMO_TICK_SECRET),
+      promoSecretLength: clean(process.env.PROMO_TICK_SECRET).length,
+    });
+    return NextResponse.json({
+      error: "Unauthorized",
+      hint: clean(process.env.PROMO_TICK_SECRET)
+        ? `Secret mismatch: received ${sent.length} characters, PROMO_TICK_SECRET has ${clean(process.env.PROMO_TICK_SECRET).length}.`
+        : "PROMO_TICK_SECRET isn't set for this deployment (Vercel → Settings → Environment Variables → Production, then redeploy).",
+    }, { status: 401 });
   }
   try {
     const report = await tickPromos({ render: true });
