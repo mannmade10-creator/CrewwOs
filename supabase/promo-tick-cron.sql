@@ -14,8 +14,8 @@ select cron.schedule(
   '* * * * *',
   $$
   select net.http_post(
-    url := 'https://YOUR-CREWWOS-DOMAIN/api/promo/tick',
-    headers := jsonb_build_object('Authorization', 'Bearer YOUR-PROMO-TICK-SECRET', 'Content-Type', 'application/json'),
+    url := 'https://YOUR-CREWWOS-DOMAIN/api/promo/tick?key=YOUR-PROMO-TICK-SECRET',
+    headers := jsonb_build_object('Authorization', 'Bearer YOUR-PROMO-TICK-SECRET', 'x-promo-key', 'YOUR-PROMO-TICK-SECRET', 'Content-Type', 'application/json'),
     body := '{}'::jsonb,
     timeout_milliseconds := 5000
   );
