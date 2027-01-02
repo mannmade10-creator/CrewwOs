@@ -30,7 +30,12 @@ export type PromoRenderSpec = {
   aspect?: "9:16" | "1:1" | "16:9";
 };
 
-export const FADE = 0.5;       // crossfade between scenes (s)
+// Scenes are joined end to end with a quick dip through black (FADE_EDGE at
+// each edge). A true crossfade (xfade) makes ffmpeg hold every later scene's
+// frames in memory until its turn: ~1.8 GB for a 30 s promo, which a small
+// server kills.
+export const FADE = 0;          // overlap between scenes (s)
+export const FADE_EDGE = 0.2;   // fade to/from black at each cut (s)
 export const END_CARD = 3.5;   // end card length (s)
 export const MIN_SCENE = 2.5;
 
@@ -182,18 +187,43 @@ export async function renderPromo(opts: {
   await fs.writeFile(assPath, buildAss(spec, L, total), "utf8");
 
   const hasAudio = await Promise.all(clips.map(c => probeHasAudio(ffmpeg, c)));
-  const args: string[] = ["-hide_banner", "-y"];
-  clips.forEach(c => args.push("-i", c));
-  args.push("-i", clips[0]); // end card background
-  const endIdx = n;
+
+  // Pass 1: prepare each scene on its own (scale, trim, fades, sound), one
+  // ffmpeg at a time, so only one clip is ever decoded at once. Opening every
+  // clip in a single ffmpeg held ~1–2 GB of frames, more than a small server has.
+  const norm = `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=bicubic,crop=${W}:${H},setsar=1,fps=30,format=yuv420p`;
+  const segOut = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-g", "30", "-threads", "2", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2"];
+  const segments: string[] = [];
+  const makeSegment = async (src: string, withAudio: boolean, len: number, vf: string, af: string, file: string) => {
+    const a = ["-hide_banner", "-y", "-threads", "2", "-i", src];
+    if (!withAudio) a.push("-f", "lavfi", "-t", String(len), "-i", "anullsrc=r=48000:cl=stereo");
+    a.push("-filter_complex", `[0:v]${vf}[v];${withAudio ? `[0:a]${af}` : `[1:a]anull`}[a]`, "-map", "[v]", "-map", "[a]", ...segOut, "-t", len.toFixed(3), file);
+    await run(ffmpeg, a);
+    segments.push(file);
+  };
+  const audioSeg = (len: number) => `aresample=48000,aformat=channel_layouts=stereo,atrim=0:${len},asetpts=PTS-STARTPTS,apad=whole_dur=${len},atrim=0:${len}`;
+  for (let i = 0; i < n; i++) {
+    const fades = `${i === 0 ? "" : `fade=t=in:st=0:d=${FADE_EDGE},`}fade=t=out:st=${(L - FADE_EDGE).toFixed(3)}:d=${FADE_EDGE}`;
+    await makeSegment(clips[i], hasAudio[i], L, `${norm},trim=0:${L},setpts=PTS-STARTPTS,${fades}`, audioSeg(L), path.join(workDir, `seg${i}.mkv`));
+  }
+  // End card background: first clip, slowed and pushed in slightly.
+  await makeSegment(clips[0], hasAudio[0], END_CARD,
+    `${norm},setpts=2*PTS,fps=30,trim=0:${END_CARD},setpts=PTS-STARTPTS,scale=${Math.round(W * 1.08 / 2) * 2}:-2,crop=${W}:${H},setsar=1,fade=t=in:st=0:d=${FADE_EDGE}`,
+    `aresample=48000,aformat=channel_layouts=stereo,atrim=0:${END_CARD / 2},asetpts=PTS-STARTPTS,atempo=0.5,volume=0.6,apad=whole_dur=${END_CARD},atrim=0:${END_CARD}`,
+    path.join(workDir, "seg-end.mkv"));
+  const listFile = path.join(workDir, "segments.txt");
+  await fs.writeFile(listFile, segments.map(f => `file '${f.replace(/'/g, "'\\''")}'`).join("\n") + "\n", "utf8");
+
+  // Pass 2: the joined scenes (read one after another), plus shading, text and narration.
+  const args: string[] = ["-hide_banner", "-y", "-f", "concat", "-safe", "0", "-i", listFile];
   const useShade = !!opts.shadePng;
-  if (useShade) args.push("-i", opts.shadePng!); // one frame, repeated in the filter (decoding it every frame was 2/3 of the render time)
-  const shadeIdx = n + 1;
+  if (useShade) args.push("-i", opts.shadePng!); // one frame, repeated in the filter
+  const shadeIdx = 1;
 
   // Narration inputs, each placed where its scene starts.
   type Vo = { idx: number; start: number; room: number; dur: number };
   const vos: Vo[] = [];
-  let nextIdx = useShade ? n + 2 : n + 1;
+  let nextIdx = useShade ? 2 : 1;
   const voList: { file: string; start: number; room: number }[] = [];
   (opts.voiceovers ?? []).forEach((file, i) => {
     if (file) voList.push({ file, start: i * (L - FADE) + 0.3, room: L - 0.45 });
@@ -206,44 +236,15 @@ export async function renderPromo(opts: {
   }
 
   const f: string[] = [];
-  const norm = `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=bicubic,crop=${W}:${H},setsar=1,fps=30,format=yuv420p`;
-  for (let i = 0; i < n; i++) {
-    f.push(`[${i}:v]${norm},trim=0:${L},setpts=PTS-STARTPTS,fps=30,settb=1/30[v${i}]`);
-  }
-  // End card background: first clip, slowed and pushed in slightly.
-  f.push(`[${endIdx}:v]${norm},setpts=2*PTS,fps=30,trim=0:${END_CARD},setpts=PTS-STARTPTS,scale=${Math.round(W * 1.08)}:-2,crop=${W}:${H},fps=30,settb=1/30[vend]`);
-
-  let last = "v0";
-  let offset = L - FADE;
-  for (let i = 1; i < n; i++) {
-    f.push(`[${last}][v${i}]xfade=transition=fade:duration=${FADE}:offset=${offset.toFixed(3)}[x${i}]`);
-    last = `x${i}`;
-    offset += L - FADE;
-  }
-  f.push(`[${last}][vend]xfade=transition=fade:duration=${FADE}:offset=${offset.toFixed(3)}[vcat]`);
-  let v = "vcat";
+  let v = "0:v";
   if (useShade) {
-    f.push(`[${shadeIdx}:v]scale=${W}:${H},format=yuva420p,loop=loop=-1:size=1:start=0,fps=30,settb=1/30[sh]`, `[vcat][sh]overlay=0:0:shortest=1:format=yuv420[vsh]`);
+    f.push(`[${shadeIdx}:v]scale=${W}:${H},format=yuva420p,loop=loop=-1:size=1:start=0,fps=30,settb=1/30[sh]`, `[0:v][sh]overlay=0:0:shortest=1:format=yuv420[vsh]`);
     v = "vsh";
   }
   const esc = (p: string) => p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
   f.push(`[${v}]ass='${esc(assPath)}':fontsdir='${esc(fontsDir)}',trim=0:${total.toFixed(3)},format=yuv420p[vout]`);
 
-  // Audio: each clip's own sound (or silence), crossfaded like the picture.
-  const aud: string[] = [];
-  for (let i = 0; i < n; i++) {
-    if (hasAudio[i]) f.push(`[${i}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${L},asetpts=PTS-STARTPTS,apad=whole_dur=${L}[a${i}]`);
-    else f.push(`anullsrc=r=48000:cl=stereo,atrim=0:${L}[a${i}]`);
-    aud.push(`a${i}`);
-  }
-  if (hasAudio[0]) f.push(`[${endIdx}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:${END_CARD / 2},asetpts=PTS-STARTPTS,atempo=0.5,volume=0.6,apad=whole_dur=${END_CARD}[aend]`);
-  else f.push(`anullsrc=r=48000:cl=stereo,atrim=0:${END_CARD}[aend]`);
-  aud.push("aend");
-  let al = aud[0];
-  for (let i = 1; i < aud.length; i++) {
-    f.push(`[${al}][${aud[i]}]acrossfade=d=${FADE}:c1=tri:c2=tri[ac${i}]`);
-    al = `ac${i}`;
-  }
+  let al = "0:a";
   if (vos.length) {
     // Scene sound (including any on-camera dialogue) dips only while the
     // narrator speaks; lines that run long are sped up slightly (max 1.3x).
@@ -266,7 +267,7 @@ export async function renderPromo(opts: {
   args.push(
     "-filter_complex", f.join(";"),
     "-map", "[vout]", "-map", "[aout]",
-    "-c:v", "libx264", "-preset", process.env.PROMO_X264_PRESET || "ultrafast", "-threads", "0", "-crf", "22", "-maxrate", "5M", "-bufsize", "10M",
+    "-c:v", "libx264", "-preset", process.env.PROMO_X264_PRESET || "ultrafast", "-threads", "2", "-crf", "22", "-maxrate", "5M", "-bufsize", "10M",
     "-profile:v", "high", "-pix_fmt", "yuv420p", "-r", "30",
     "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-t", total.toFixed(3), out,
   );
