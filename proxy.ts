@@ -16,6 +16,7 @@ const isPublicRoute = createRouteMatcher([
   "/api/webhooks/retell",
   "/api/webhooks/resend-inbound",
   "/api/cron(.*)",
+  "/api/promo/tick", // background promo-video job; checks its own PROMO_TICK_SECRET
   "/api/leads/inbound",
   "/api/print/send-mailer",
   "/api/artist/fan-lead",
