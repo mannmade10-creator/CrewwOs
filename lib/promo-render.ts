@@ -167,7 +167,12 @@ export async function renderPromo(opts: {
   voiceovers?: (string | null | undefined)[]; endVoiceover?: string | null;
 }) {
   const { ffmpeg, workDir, fontsDir, spec, clips, sceneSeconds: L, out } = opts;
-  const [W, H] = DIMS[spec.aspect ?? "9:16"];
+  // Output size: full 1080p by default; PROMO_RENDER_SCALE=0.6667 renders 720p
+  // (about 25% faster) if a server is too slow.
+  const [FW, FH] = DIMS[spec.aspect ?? "9:16"];
+  const scale = Math.min(1, Number(process.env.PROMO_RENDER_SCALE || (Number(process.env.PROMO_RENDER_HEIGHT || 0) / Math.max(FW, FH)) || 1));
+  const even = (n: number) => Math.round(n * scale / 2) * 2;
+  const [W, H] = [even(FW), even(FH)];
   const n = clips.length;
   if (n !== spec.scenes.length) throw new Error("one clip per scene is required");
   const total = n * L - FADE * (n - 1) + END_CARD - FADE;
@@ -182,7 +187,7 @@ export async function renderPromo(opts: {
   args.push("-i", clips[0]); // end card background
   const endIdx = n;
   const useShade = !!opts.shadePng;
-  if (useShade) args.push("-loop", "1", "-i", opts.shadePng!);
+  if (useShade) args.push("-i", opts.shadePng!); // one frame, repeated in the filter (decoding it every frame was 2/3 of the render time)
   const shadeIdx = n + 1;
 
   // Narration inputs, each placed where its scene starts.
@@ -217,7 +222,10 @@ export async function renderPromo(opts: {
   }
   f.push(`[${last}][vend]xfade=transition=fade:duration=${FADE}:offset=${offset.toFixed(3)}[vcat]`);
   let v = "vcat";
-  if (useShade) { f.push(`[${shadeIdx}:v]scale=${W}:${H},format=rgba[sh]`, `[vcat][sh]overlay=0:0:shortest=1[vsh]`); v = "vsh"; }
+  if (useShade) {
+    f.push(`[${shadeIdx}:v]scale=${W}:${H},format=yuva420p,loop=loop=-1:size=1:start=0,fps=30,settb=1/30[sh]`, `[vcat][sh]overlay=0:0:shortest=1:format=yuv420[vsh]`);
+    v = "vsh";
+  }
   const esc = (p: string) => p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
   f.push(`[${v}]ass='${esc(assPath)}':fontsdir='${esc(fontsDir)}',trim=0:${total.toFixed(3)},format=yuv420p[vout]`);
 
@@ -258,7 +266,7 @@ export async function renderPromo(opts: {
   args.push(
     "-filter_complex", f.join(";"),
     "-map", "[vout]", "-map", "[aout]",
-    "-c:v", "libx264", "-preset", process.env.PROMO_X264_PRESET || "superfast", "-threads", "0", "-crf", "21", "-maxrate", "6M", "-bufsize", "12M",
+    "-c:v", "libx264", "-preset", process.env.PROMO_X264_PRESET || "ultrafast", "-threads", "0", "-crf", "22", "-maxrate", "5M", "-bufsize", "10M",
     "-profile:v", "high", "-pix_fmt", "yuv420p", "-r", "30",
     "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-t", total.toFixed(3), out,
   );
